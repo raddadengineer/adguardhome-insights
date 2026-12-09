@@ -1,0 +1,127 @@
+.dialog {
+    max-width: 680px;
+    width: 100%;
+}
+
+.content {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px;
+}
+
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px;
+    border-radius: 10px;
+    border: 1px solid var(--default-item-divider);
+    background-color: var(--page-background-additional);
+}
+
+.cardHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.cardTitle {
+    font-weight: var(--weight-semi-bold);
+    font-size: var(--fs-text-t3);
+    color: var(--default-main-text);
+}
+
+.badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: var(--fs-text-t5);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+}
+
+.badgeUpdate {
+    background-color: color-mix(in srgb, var(--default-main-button) 16%, transparent);
+    color: var(--default-main-button);
+}
+
+.badgeOk {
+    background-color: color-mix(in srgb, var(--obs-cached) 16%, transparent);
+    color: var(--obs-cached);
+}
+
+.row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--fs-text-t4);
+}
+
+.label {
+    color: var(--default-description-text);
+}
+
+.mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    color: var(--default-main-text);
+}
+
+.metaNote {
+    font-size: var(--fs-text-t4);
+    color: var(--default-description-text);
+}
+
+.relLink {
+    font-size: var(--fs-text-t4);
+    align-self: flex-start;
+}
+
+.err {
+    font-size: var(--fs-text-t5);
+    color: var(--obs-error);
+}
+
+.notice {
+    padding: 10px 12px;
+    border-radius: 8px;
+    font-size: var(--fs-text-t4);
+    background-color: var(--default-notifications-attention);
+    color: var(--default-main-text);
+}
+
+.cliBox {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.cliHint {
+    font-size: var(--fs-text-t4);
+    color: var(--default-description-text);
+}
+
+.cliCode {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--default-item-divider);
+    background-color: var(--page-background-additional);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    overflow-x: auto;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+}

@@ -24,6 +24,9 @@ Options:
                                Defaults to v0.1.0+insights.<sha>.
   --channel <ch>               Build channel: development, edge, beta, release,
                                or candidate. Default: development
+  --tag <tag>                  Release tag used for version.json download URLs.
+  --repo <owner/repo>          GitHub repo used for version.json download URLs.
+                               Default: raddadengineer/adguardhome-insights
   --skip-prepare               Reuse existing --work-dir without re-preparing.
   --skip-frontend              Reuse existing build/static inside --work-dir.
   -h, --help                   Print this help message and exit.
@@ -36,6 +39,8 @@ work_dir='.work/AdGuardHome'
 upstream_dir=''
 version=''
 channel='development'
+rel_tag=''
+repo_slug='raddadengineer/adguardhome-insights'
 skip_prepare='0'
 skip_frontend='0'
 
@@ -69,6 +74,16 @@ while [ "$#" -gt 0 ]; do
 	--channel)
 		[ "$#" -ge 2 ] || { echo 'error: --channel requires an argument' 1>&2; exit 2; }
 		channel="$2"
+		shift 2
+		;;
+	--tag)
+		[ "$#" -ge 2 ] || { echo 'error: --tag requires an argument' 1>&2; exit 2; }
+		rel_tag="$2"
+		shift 2
+		;;
+	--repo)
+		[ "$#" -ge 2 ] || { echo 'error: --repo requires an argument' 1>&2; exit 2; }
+		repo_slug="$2"
 		shift 2
 		;;
 	--skip-prepare)
@@ -151,17 +166,25 @@ fi
 commit_sha="$(git -C "$repo_root" rev-parse --short HEAD 2>/dev/null || git -C "$work_abs" rev-parse --short HEAD 2>/dev/null || echo 'local')"
 built_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
+upstream_ver=''
+if [ -f "${repo_root}/UPSTREAM_REF" ]; then
+	upstream_ver="$(sed -n 's/^UPSTREAM_VERSION=//p' "${repo_root}/UPSTREAM_REF" | head -n 1)"
+fi
+if [ -z "$upstream_ver" ]; then
+	upstream_ver='v1.0.0'
+fi
+if [ -z "$rel_tag" ]; then
+	rel_tag="$(git -C "$repo_root" describe --tags --abbrev=0 2>/dev/null || true)"
+fi
 if [ -z "$version" ]; then
-	upstream_ver=''
-	if [ -f "${repo_root}/UPSTREAM_REF" ]; then
-		upstream_ver="$(sed -n 's/^UPSTREAM_VERSION=//p' "${repo_root}/UPSTREAM_REF" | head -n 1)"
-	fi
-	if [ -z "$upstream_ver" ]; then
-		upstream_ver='v1.0.0'
-	fi
-	rel_part="$(git -C "$repo_root" describe --tags --abbrev=0 2>/dev/null || echo 'dev')"
+	rel_part="${rel_tag:-dev}"
 	rel_part="${rel_part#v}"
 	version="${upstream_ver}+insights.${rel_part}.${commit_sha}"
+fi
+
+insights_ver="$rel_tag"
+if [ -z "$insights_ver" ]; then
+	insights_ver="v0.0.0-dev+${commit_sha}"
 fi
 
 mkdir -p "$out_dir" "${out_dir}/docker"
@@ -220,6 +243,9 @@ sha256_line() {
 
 echo "building AdGuardHome Insights bundles: version=${version} channel=${channel}"
 
+manifest_entries="${tmp_root}/version_entries.txt"
+: > "$manifest_entries"
+
 for raw_target in $targets; do
 	resolve_target "$raw_target"
 	stage_dir="${tmp_root}/${t_os}_${t_label}"
@@ -256,6 +282,9 @@ EOF
 	tar -C "$stage_dir" -czf "${out_dir_abs}/${archive_name}" \
 		AdGuardHome adguardhome-insights.sh INSIGHTS_VERSION
 
+	archive_sha="$(sha256_line "${out_dir_abs}/${archive_name}" | awk '{print $1}')"
+	printf '%s\t%s\t%s\n' "${t_os}_${t_label}" "$archive_name" "$archive_sha" >> "$manifest_entries"
+
 	docker_bin="${out_dir_abs}/docker/AdGuardHome_${t_os}_${t_docker}"
 	cp "$bin_out" "$docker_bin"
 	chmod 0755 "$docker_bin"
@@ -271,11 +300,37 @@ if [ -f "${repo_root}/packaging/docker-compose.insights.yml" ]; then
 	chmod 0644 "${out_dir_abs}/docker-compose.insights.yml"
 fi
 
+if [ -n "$rel_tag" ] && [ "$rel_tag" != 'latest' ]; then
+	dl_base="https://github.com/${repo_slug}/releases/download/${rel_tag}"
+	ann_url="https://github.com/${repo_slug}/releases/tag/${rel_tag}"
+else
+	dl_base="https://github.com/${repo_slug}/releases/latest/download"
+	ann_url="https://github.com/${repo_slug}/releases/latest"
+fi
+
+version_json_tmp="${tmp_root}/version.json"
+{
+	printf '{\n'
+	printf '  "version": "%s",\n' "$version"
+	printf '  "insights_version": "%s",\n' "$insights_ver"
+	printf '  "upstream_version": "%s",\n' "$upstream_ver"
+	printf '  "announcement": "AdGuard Home Insights %s (AdGuard Home %s) is available.",\n' "$insights_ver" "$upstream_ver"
+	printf '  "announcement_url": "%s",\n' "$ann_url"
+	printf '  "checksums_url": "%s/checksums.txt"' "$dl_base"
+	while IFS='	' read -r m_key m_file m_sha; do
+		printf ',\n  "download_%s": "%s/%s"' "$m_key" "$dl_base" "$m_file"
+		printf ',\n  "sha256_%s": "%s"' "$m_key" "$m_sha"
+	done < "$manifest_entries"
+	printf '\n}\n'
+} > "$version_json_tmp"
+cp "$version_json_tmp" "${out_dir_abs}/version.json"
+chmod 0644 "${out_dir_abs}/version.json"
+
 checksum_tmp="${tmp_root}/checksums.txt"
 : > "$checksum_tmp"
 (
 	cd "$out_dir_abs"
-	find . -maxdepth 1 -type f \( -name 'AdGuardHome-insights_*.tar.gz' -o -name 'adguardhome-insights.sh' -o -name 'docker-compose.insights.yml' \) -print \
+	find . -maxdepth 1 -type f \( -name 'AdGuardHome-insights_*.tar.gz' -o -name 'adguardhome-insights.sh' -o -name 'docker-compose.insights.yml' -o -name 'version.json' \) -print \
 		| sed 's|^\./||' \
 		| sort \
 		| while IFS= read -r archive; do

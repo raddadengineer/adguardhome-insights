@@ -30,6 +30,10 @@ Subcommands:
                existing installation while backing up the stock binary.
   reinstall    Re-apply the remembered Insights source after an upstream
                AdGuard Home upgrade replaced the binary (accepts overrides).
+  check-update Check both upstream AdGuard Home and Insights for updates.
+  update       Update Insights (and optionally stock AdGuard Home with
+               --update-stock) using checksum-verified release assets.
+  upgrade      Alias for update.
   status       Report installation state, versions, checksums, and service health.
   rollback     Restore AdGuardHome.stock.bak, restart the service, and clean up.
   uninstall    Alias for rollback.
@@ -46,8 +50,17 @@ Common Options:
   --allow-unmarked       Allow binaries whose --version lacks "insights"
   --pin-updates          Write systemd drop-in adding --no-check-update (Linux only)
   --dry-run              Show planned actions without modifying files or services
-  --strict               For status: exit non-zero unless state is INSTALLED
+  --strict               For status: exit non-zero unless INSTALLED;
+                         For check-update: exit 10 when updates are available.
   --remove-cli           For rollback/uninstall: also remove the installed CLI helper
+  --upstream-version-url <url>
+                         Override upstream AdGuard Home version.json URL
+  --insights-version-url <url>
+                         Override AdGuard Home Insights version.json URL
+  --update-stock         Also update AdGuardHome.stock.bak to latest upstream
+  --allow-stock-only     Allow installing latest stock AdGuard Home temporarily
+                         if Insights has not released for that upstream yet
+  --force                Force update even when already on the latest version
   -h, --help             Print this help message
 
 Source Options (for install / reinstall; pick one):
@@ -76,7 +89,7 @@ case "$subcmd" in
 	usage
 	exit 0
 	;;
-install|reinstall|status|rollback|uninstall)
+install|reinstall|check-update|update|upgrade|status|rollback|uninstall)
 	shift
 	;;
 *)
@@ -86,6 +99,8 @@ esac
 
 if [ "$subcmd" = 'uninstall' ]; then
 	subcmd='rollback'
+elif [ "$subcmd" = 'upgrade' ]; then
+	subcmd='update'
 fi
 
 # User/CLI configuration defaults and explicit-override tracking flags.
@@ -114,6 +129,11 @@ set_allow_unmarked='0'
 opt_dry_run='0'
 opt_strict='0'
 opt_remove_cli='0'
+opt_upstream_ver_url="${ADGUARD_UPSTREAM_VERSION_URL:-}"
+opt_insights_ver_url="${ADGUARD_INSIGHTS_VERSION_URL:-}"
+opt_update_stock='0'
+opt_allow_stock_only='0'
+opt_force='0'
 cli_source_set='0'
 
 need_arg() {
@@ -227,6 +247,28 @@ while [ "$#" -gt 0 ]; do
 		opt_remove_cli='1'
 		shift
 		;;
+	--upstream-version-url)
+		need_arg "$@"
+		opt_upstream_ver_url="$2"
+		shift 2
+		;;
+	--insights-version-url)
+		need_arg "$@"
+		opt_insights_ver_url="$2"
+		shift 2
+		;;
+	--update-stock)
+		opt_update_stock='1'
+		shift
+		;;
+	--allow-stock-only)
+		opt_allow_stock_only='1'
+		shift
+		;;
+	--force)
+		opt_force='1'
+		shift
+		;;
 	-h|--help)
 		usage
 		exit 0
@@ -326,6 +368,14 @@ detect_platform() {
 download_file() {
 	src_url="$1"
 	dst_file="$2"
+	case "$src_url" in
+	file://*)
+		local_src="${src_url#file://}"
+		[ -f "$local_src" ] || die "local source not found: ${local_src}"
+		cp "$local_src" "$dst_file"
+		return 0
+		;;
+	esac
 	if command -v curl >/dev/null 2>&1; then
 		curl -fsSL "$src_url" -o "$dst_file"
 	elif command -v wget >/dev/null 2>&1; then
@@ -333,6 +383,130 @@ download_file() {
 	else
 		die 'either curl or wget is required for remote downloads'
 	fi
+}
+
+json_get_string() {
+	jfile="$1"
+	jkey="$2"
+	awk -v k="$jkey" '
+		BEGIN { pat = "\"" k "\"[[:space:]]*:[[:space:]]*\"" }
+		{
+			if (match($0, pat)) {
+				rest = substr($0, RSTART + RLENGTH)
+				if (match(rest, /^([^"\\]|\\.)*/)) {
+					print substr(rest, RSTART, RLENGTH)
+					exit
+				}
+			}
+		}
+	' "$jfile"
+}
+
+normalize_ver() {
+	nv_in="$1"
+	if [ -z "$nv_in" ]; then
+		return 0
+	fi
+	case "$nv_in" in
+	v*|V*) printf 'v%s\n' "${nv_in#?}" ;;
+	*)     printf 'v%s\n' "$nv_in" ;;
+	esac
+}
+
+parse_ver_parts() {
+	raw_in="${1#AdGuard Home, version }"
+	pv_upstream=''
+	pv_insights=''
+	pv_is_insights='0'
+	[ -n "$raw_in" ] || return 0
+
+	case "$raw_in" in
+	*+insights.*)
+		pv_is_insights='1'
+		pv_upstream="$(normalize_ver "${raw_in%%+insights.*}")"
+		pv_rest="${raw_in#*+insights.}"
+		pv_insights="$(printf '%s\n' "$pv_rest" | awk -F. '{
+			if (NF >= 4) {
+				out = $1
+				for (i = 2; i < NF; i++) out = out "." $i
+				print "v" out
+			} else if (NF == 3 && $1 ~ /^[0-9]+$/) {
+				print "v" $0
+			}
+		}')"
+		;;
+	*+*)
+		pv_upstream="$(normalize_ver "${raw_in%%+*}")"
+		;;
+	*)
+		pv_upstream="$(normalize_ver "$raw_in")"
+		;;
+	esac
+}
+
+semver_cmp() {
+	awk -v a="$1" -v b="$2" '
+	function parse(s, nums, pre_arr,   core, p, n, i) {
+		sub(/^[vV]/, "", s)
+		sub(/\+.*$/, "", s)
+		p = ""
+		i = index(s, "-")
+		if (i > 0) {
+			core = substr(s, 1, i - 1)
+			p = substr(s, i + 1)
+		} else {
+			core = s
+		}
+		n = split(core, nums, ".")
+		for (i = 1; i <= 3; i++) {
+			if (i > n || nums[i] !~ /^[0-9]+$/) {
+				if (i > n) nums[i] = 0
+				else return 0
+			}
+			nums[i] = nums[i] + 0
+		}
+		pre_arr[1] = p
+		return 1
+	}
+	BEGIN {
+		oka = parse(a, na, pa)
+		okb = parse(b, nb, pb)
+		if (!oka || !okb) {
+			if (a > b) print 1
+			else if (a < b) print -1
+			else print 0
+			exit
+		}
+		for (i = 1; i <= 3; i++) {
+			if (na[i] > nb[i]) { print 1; exit }
+			if (na[i] < nb[i]) { print -1; exit }
+		}
+		if (pa[1] == pb[1]) { print 0; exit }
+		if (pa[1] == "") { print 1; exit }
+		if (pb[1] == "") { print -1; exit }
+		if (pa[1] > pb[1]) print 1
+		else print -1
+	}'
+}
+
+extract_archive_bin() {
+	arch_path="$1"
+	out_dir="$2"
+	dst_bin="$3"
+	mkdir -p "$out_dir"
+	case "$arch_path" in
+	*.zip)
+		command -v unzip >/dev/null 2>&1 || die 'unzip is required to extract .zip archives'
+		unzip -oq "$arch_path" -d "$out_dir"
+		;;
+	*)
+		tar -C "$out_dir" -xzf "$arch_path"
+		;;
+	esac
+	found_bin="$(find "$out_dir" -maxdepth 3 -type f -name 'AdGuardHome' | head -n 1 || true)"
+	[ -n "$found_bin" ] || die "archive ${arch_path} missing AdGuardHome binary"
+	cp "$found_bin" "$dst_bin"
+	chmod 0755 "$dst_bin"
 }
 
 http_probe_ok() {
@@ -725,7 +899,260 @@ if [ "$subcmd" = 'rollback' ]; then
 	exit 0
 fi
 
-# From here on, subcommand is either 'install' or 'reinstall'.
+# From here on, subcommand is 'check-update', 'update', 'install', or 'reinstall'.
+tmp_root=''
+staged_bin="${install_dir}/.AdGuardHome.insights.new"
+cleanup() {
+	rm -f "$staged_bin" 2>/dev/null || true
+	if [ -n "$tmp_root" ] && [ -d "$tmp_root" ]; then
+		rm -rf "${tmp_root:?}"
+	fi
+}
+trap cleanup EXIT INT TERM
+
+resolve_version_urls() {
+	up_ver_url="${opt_upstream_ver_url:-https://static.adtidy.org/adguardhome/release/version.json}"
+	ver_repo="${opt_repo:-${m_source_value:-$DEFAULT_GITHUB_REPO}}"
+	if [ "${m_source_kind:-}" != 'repo' ] && [ -z "$opt_repo" ]; then
+		ver_repo="$DEFAULT_GITHUB_REPO"
+	fi
+	if [ -n "$opt_insights_ver_url" ]; then
+		ins_ver_url="$opt_insights_ver_url"
+	elif [ "$set_tag" -eq '1' ] && [ "$opt_tag" != 'latest' ]; then
+		ins_ver_url="https://github.com/${ver_repo}/releases/download/${opt_tag}/version.json"
+	else
+		ins_ver_url="https://github.com/${ver_repo}/releases/latest/download/version.json"
+	fi
+}
+
+pre_validated_stock_bin=''
+pre_validated_stock_ver=''
+pre_validated_stock_sha=''
+pre_downloaded_insights='0'
+
+if [ "$subcmd" = 'check-update' ] || [ "$subcmd" = 'update' ]; then
+	load_manifest "$manifest_file" || true
+
+	if [ "$subcmd" = 'update' ]; then
+		if [ "$set_service" -eq '0' ] && [ -n "$m_service_name" ]; then
+			opt_service="$m_service_name"
+		fi
+		if [ -z "$opt_config" ] && [ -n "$m_config_path" ]; then
+			config_path="$m_config_path"
+		fi
+		if [ "$set_pin_updates" -eq '0' ] && [ -n "$m_pin_updates" ]; then
+			opt_pin_updates="$m_pin_updates"
+		fi
+		if [ "$set_allow_unmarked" -eq '0' ] && [ -n "$m_allow_unmarked" ]; then
+			opt_allow_unmarked="$m_allow_unmarked"
+		fi
+		if [ "$set_no_cli" -eq '0' ]; then
+			if [ -n "$m_cli_path" ]; then
+				opt_cli_path="$m_cli_path"
+			elif [ -n "$m_state" ] && [ -z "$m_cli_path" ]; then
+				opt_no_cli='1'
+			fi
+		fi
+	fi
+
+	resolve_version_urls
+	detect_platform
+	plat_key="${plat_os}_${plat_arch}"
+	tmp_root="$(mktemp -d "${TMPDIR:-/tmp}/agh-insights-update.XXXXXX")"
+	up_json="${tmp_root}/upstream-version.json"
+	ins_json="${tmp_root}/insights-version.json"
+
+	up_ok='0'
+	ins_ok='0'
+	if download_file "$up_ver_url" "$up_json" 2>/dev/null; then
+		up_ok='1'
+	else
+		warn "failed to fetch upstream version manifest: ${up_ver_url}"
+	fi
+	if download_file "$ins_ver_url" "$ins_json" 2>/dev/null; then
+		ins_ok='1'
+	else
+		warn "failed to fetch insights version manifest: ${ins_ver_url}"
+	fi
+	if [ "$up_ok" -eq '0' ] && [ "$ins_ok" -eq '0' ]; then
+		die 'failed to fetch both upstream and insights version manifests'
+	fi
+
+	cur_ver="$("$target_bin" --version 2>/dev/null | head -n 1 || true)"
+	parse_ver_parts "$cur_ver"
+	cur_upstr="$pv_upstream"
+	cur_ins="$pv_insights"
+	cur_is_ins="$pv_is_insights"
+
+	latest_upstr=''
+	up_dl_url=''
+	if [ "$up_ok" -eq '1' ]; then
+		latest_upstr="$(normalize_ver "$(json_get_string "$up_json" 'version')")"
+		up_dl_url="$(json_get_string "$up_json" "download_${plat_key}")"
+	fi
+
+	latest_ins=''
+	latest_ins_upstr=''
+	latest_ins_full=''
+	ins_dl_url=''
+	ins_dl_sha=''
+	if [ "$ins_ok" -eq '1' ]; then
+		latest_ins_full="$(json_get_string "$ins_json" 'version')"
+		latest_ins="$(normalize_ver "$(json_get_string "$ins_json" 'insights_version')")"
+		latest_ins_upstr="$(normalize_ver "$(json_get_string "$ins_json" 'upstream_version')")"
+		if [ -z "$latest_ins" ] && [ -n "$latest_ins_full" ]; then
+			parse_ver_parts "$latest_ins_full"
+			latest_ins="$pv_insights"
+			[ -n "$latest_ins_upstr" ] || latest_ins_upstr="$pv_upstream"
+		fi
+		ins_dl_url="$(json_get_string "$ins_json" "download_${plat_key}")"
+		ins_dl_sha="$(json_get_string "$ins_json" "sha256_${plat_key}")"
+	fi
+
+	up_avail='0'
+	if [ -n "$latest_upstr" ] && [ -n "$cur_upstr" ] && [ "$(semver_cmp "$latest_upstr" "$cur_upstr")" -gt 0 ]; then
+		up_avail='1'
+	fi
+
+	ins_avail='0'
+	if [ "$cur_is_ins" -eq '1' ]; then
+		if [ -n "$cur_ins" ] && [ -n "$latest_ins" ] && [ "$(semver_cmp "$latest_ins" "$cur_ins")" -gt 0 ]; then
+			ins_avail='1'
+		elif [ -n "$latest_ins_upstr" ] && [ -n "$cur_upstr" ] && [ "$(semver_cmp "$latest_ins_upstr" "$cur_upstr")" -gt 0 ]; then
+			ins_avail='1'
+		elif [ -z "$cur_ins" ] && [ -n "$latest_ins" ]; then
+			ins_avail='1'
+		fi
+	fi
+
+	ins_includes_up='1'
+	if [ -n "$latest_upstr" ] && [ -n "$latest_ins_upstr" ] && [ "$(semver_cmp "$latest_ins_upstr" "$latest_upstr")" -lt 0 ]; then
+		ins_includes_up='0'
+	fi
+
+	state_overridden='0'
+	if [ "$cur_is_ins" -eq '0' ] && [ -f "$manifest_file" ]; then
+		state_overridden='1'
+	fi
+
+	if [ "$subcmd" = 'check-update' ]; then
+		printf 'Current AdGuard Home: %s\n' "${cur_upstr:-unknown}"
+		printf 'Current Insights:     %s\n' "${cur_ins:-none}"
+		printf 'Latest AdGuard Home:  %s\n' "${latest_upstr:-unavailable}"
+		printf 'Latest Insights:      %s' "${latest_ins:-unavailable}"
+		if [ -n "$latest_ins_upstr" ]; then
+			printf ' (built on %s)\n' "$latest_ins_upstr"
+		else
+			printf '\n'
+		fi
+
+		any_upd='0'
+		if [ "$ins_avail" -eq '1' ] || [ "$up_avail" -eq '1' ] || [ "$state_overridden" -eq '1' ]; then
+			any_upd='1'
+		fi
+
+		if [ "$any_upd" -eq '0' ]; then
+			printf 'Status:               UP_TO_DATE\n'
+			exit 0
+		fi
+
+		printf 'Status:               UPDATE_AVAILABLE\n'
+		if [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '0' ] && [ "$ins_avail" -eq '0' ]; then
+			printf 'Recommended:          sudo %s update --update-stock --allow-stock-only (or wait for Insights on %s)\n' "$SCRIPT_NAME" "$latest_upstr"
+		elif [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '1' ]; then
+			printf 'Recommended:          sudo %s update --update-stock\n' "$SCRIPT_NAME"
+		else
+			printf 'Recommended:          sudo %s update\n' "$SCRIPT_NAME"
+		fi
+		if [ "$opt_strict" -eq '1' ]; then
+			exit 10
+		fi
+		exit 0
+	fi
+
+	# subcmd == 'update'
+	if [ "$up_avail" -eq '0' ] && [ "$ins_avail" -eq '0' ] && [ "$state_overridden" -eq '0' ] && [ "$opt_force" -eq '0' ]; then
+		log "already up to date (${cur_ver:-unknown})"
+		exit 0
+	fi
+
+	if [ "$opt_dry_run" -eq '1' ]; then
+		log "[dry-run] current=${cur_ver} latest_upstream=${latest_upstr} latest_insights=${latest_ins} update_stock=${opt_update_stock}"
+		exit 0
+	fi
+
+	if [ "$opt_update_stock" -eq '1' ] || { [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '0' ] && [ "$opt_allow_stock_only" -eq '1' ]; }; then
+		[ -n "$up_dl_url" ] || die "no upstream AdGuard Home download URL found for ${plat_key}"
+		stock_dl="${tmp_root}/$(basename "$up_dl_url")"
+		log "downloading upstream AdGuard Home (${latest_upstr}): ${up_dl_url}"
+		download_file "$up_dl_url" "$stock_dl"
+		pre_validated_stock_bin="${tmp_root}/AdGuardHome.stock.verified"
+		extract_archive_bin "$stock_dl" "${tmp_root}/up-unpacked" "$pre_validated_stock_bin"
+		pre_validated_stock_ver="$("$pre_validated_stock_bin" --version 2>/dev/null | head -n 1 || true)"
+		[ -n "$pre_validated_stock_ver" ] || die 'downloaded stock binary failed --version check'
+		if [ -f "$config_path" ]; then
+			log "validating stock ${latest_upstr} against ${config_path}"
+			"$pre_validated_stock_bin" --check-config -c "$config_path" >/dev/null 2>&1 \
+				|| die "downloaded stock binary rejected configuration ${config_path}"
+		fi
+		pre_validated_stock_sha="$(sha256_file "$pre_validated_stock_bin")"
+	fi
+
+	# Handle upstream ahead when prebuilt Insights doesn't include it yet.
+	if [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '0' ] && [ "$opt_update_stock" -eq '1' ] && [ -z "$opt_source_dir" ] && [ "$opt_allow_stock_only" -eq '0' ]; then
+		die "upstream ${latest_upstr} is newer than latest Insights (${latest_ins} on ${latest_ins_upstr}); pass --allow-stock-only or --source-dir <path>"
+	fi
+
+	if [ "$opt_allow_stock_only" -eq '1' ] && [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '0' ] && [ -z "$opt_source_dir" ]; then
+		[ -n "$pre_validated_stock_bin" ] || die 'stock binary was not prepared'
+		orig_owner="$(file_owner_group "$target_bin")"
+		orig_caps="$(file_caps "$target_bin")"
+		cp "$pre_validated_stock_bin" "$staged_bin"
+		apply_owner_caps "$staged_bin" "$orig_owner" "$orig_caps"
+
+		svc_mgr="$(detect_service_mgr)"
+		was_active='0'
+		if [ "$svc_mgr" != 'none' ] && service_is_active "$svc_mgr"; then
+			was_active='1'
+			log "stopping ${opt_service} (${svc_mgr})..."
+			service_stop "$svc_mgr"
+		fi
+		cp "$pre_validated_stock_bin" "$backup_bin"
+		chmod 0755 "$backup_bin"
+		mv -f "$staged_bin" "$target_bin"
+		if [ "$was_active" -eq '1' ]; then
+			service_start "$svc_mgr"
+		fi
+		new_insights_ver="${m_insights_version:-$cur_ver}"
+		new_insights_sha="${m_insights_sha256:-}"
+		new_stock_ver="$pre_validated_stock_ver"
+		new_stock_sha="$pre_validated_stock_sha"
+		source_kind="${m_source_kind:-repo}"
+		source_value="${m_source_value:-$DEFAULT_GITHUB_REPO}"
+		saved_cli_path="${m_cli_path:-}"
+		write_manifest "$manifest_file"
+		log "updated AdGuard Home to stock ${pre_validated_stock_ver}; run 'sudo adguardhome-insights reinstall' once Insights for ${latest_upstr} releases"
+		exit 0
+	fi
+
+	if [ -z "$opt_source_dir" ]; then
+		[ -n "$ins_dl_url" ] || die "no Insights download URL found for ${plat_key} in ${ins_ver_url}"
+		[ -n "$ins_dl_sha" ] || die "no SHA-256 checksum found for ${plat_key} in ${ins_ver_url}"
+		cli_source_set='1'
+		source_kind='repo'
+		source_value="${ver_repo}"
+		opt_sha256="$ins_dl_sha"
+		dl_archive="${tmp_root}/$(basename "$ins_dl_url")"
+		log "downloading Insights (${latest_ins:-latest}): ${ins_dl_url}"
+		download_file "$ins_dl_url" "$dl_archive"
+		pre_downloaded_insights='1'
+	else
+		cli_source_set='1'
+		source_kind='source-dir'
+		source_value="$(abs_path "$opt_source_dir")"
+	fi
+fi
+
 if [ "$subcmd" = 'reinstall' ]; then
 	if ! load_manifest "$manifest_file"; then
 		if [ "$cli_source_set" -eq '0' ]; then
@@ -767,60 +1194,52 @@ if [ "$subcmd" = 'reinstall' ]; then
 	fi
 fi
 
-# Validate exactly one source was chosen.
-src_count=0
-source_kind=''
-source_value=''
-if [ -n "$opt_binary" ]; then
-	src_count=$((src_count + 1))
-	source_kind='binary'
-	source_value="$(abs_path "$opt_binary")"
-fi
-if [ -n "$opt_bundle" ]; then
-	src_count=$((src_count + 1))
-	source_kind='bundle'
-	source_value="$(abs_path "$opt_bundle")"
-fi
-if [ -n "$opt_url" ]; then
-	src_count=$((src_count + 1))
-	source_kind='url'
-	source_value="${opt_url%/}"
-fi
-if [ -n "$opt_repo" ]; then
-	src_count=$((src_count + 1))
-	source_kind='repo'
-	source_value="$opt_repo"
-fi
-if [ -n "$opt_source_dir" ]; then
-	src_count=$((src_count + 1))
-	source_kind='source-dir'
-	source_value="$(abs_path "$opt_source_dir")"
-fi
+if [ "$subcmd" != 'update' ]; then
+	# Validate exactly one source was chosen.
+	src_count=0
+	source_kind=''
+	source_value=''
+	if [ -n "$opt_binary" ]; then
+		src_count=$((src_count + 1))
+		source_kind='binary'
+		source_value="$(abs_path "$opt_binary")"
+	fi
+	if [ -n "$opt_bundle" ]; then
+		src_count=$((src_count + 1))
+		source_kind='bundle'
+		source_value="$(abs_path "$opt_bundle")"
+	fi
+	if [ -n "$opt_url" ]; then
+		src_count=$((src_count + 1))
+		source_kind='url'
+		source_value="${opt_url%/}"
+	fi
+	if [ -n "$opt_repo" ]; then
+		src_count=$((src_count + 1))
+		source_kind='repo'
+		source_value="$opt_repo"
+	fi
+	if [ -n "$opt_source_dir" ]; then
+		src_count=$((src_count + 1))
+		source_kind='source-dir'
+		source_value="$(abs_path "$opt_source_dir")"
+	fi
 
-if [ "$src_count" -eq '0' ] && [ "$subcmd" = 'install' ]; then
-	src_count=1
-	source_kind='repo'
-	source_value="$DEFAULT_GITHUB_REPO"
-	log "using default GitHub Releases source: ${DEFAULT_GITHUB_REPO} (tag: ${opt_tag})"
-fi
+	if [ "$src_count" -eq '0' ] && [ "$subcmd" = 'install' ]; then
+		src_count=1
+		source_kind='repo'
+		source_value="$DEFAULT_GITHUB_REPO"
+		log "using default GitHub Releases source: ${DEFAULT_GITHUB_REPO} (tag: ${opt_tag})"
+	fi
 
-if [ "$src_count" -ne '1' ]; then
-	die 'specify at most one source (--binary, --bundle, --url, --repo, or --source-dir)'
+	if [ "$src_count" -ne '1' ]; then
+		die 'specify at most one source (--binary, --bundle, --url, --repo, or --source-dir)'
+	fi
 fi
 
 if [ -n "$opt_checksums" ]; then
 	opt_checksums="$(abs_path "$opt_checksums")"
 fi
-
-tmp_root=''
-staged_bin="${install_dir}/.AdGuardHome.insights.new"
-cleanup() {
-	rm -f "$staged_bin" 2>/dev/null || true
-	if [ -n "$tmp_root" ] && [ -d "$tmp_root" ]; then
-		rm -rf "${tmp_root:?}"
-	fi
-}
-trap cleanup EXIT INT TERM
 
 if [ "$opt_dry_run" -eq '1' ]; then
 	log "[dry-run] subcommand=${subcmd} dir=${install_dir} config=${config_path}"
@@ -829,7 +1248,9 @@ if [ "$opt_dry_run" -eq '1' ]; then
 	exit 0
 fi
 
-tmp_root="$(mktemp -d "${TMPDIR:-/tmp}/agh-insights-install.XXXXXX")"
+if [ -z "$tmp_root" ]; then
+	tmp_root="$(mktemp -d "${TMPDIR:-/tmp}/agh-insights-install.XXXXXX")"
+fi
 candidate_bin="${tmp_root}/AdGuardHome"
 
 prepare_bundle_archive() {
@@ -880,25 +1301,29 @@ bundle)
 	prepare_bundle_archive "$source_value" "$sum_file"
 	;;
 url|repo)
-	detect_platform
-	asset_name="AdGuardHome-insights_${plat_os}_${plat_arch}.tar.gz"
-	if [ "$source_kind" = 'repo' ]; then
-		if [ "$opt_tag" = 'latest' ]; then
-			base_url="https://github.com/${source_value}/releases/latest/download"
-		else
-			base_url="https://github.com/${source_value}/releases/download/${opt_tag}"
-		fi
+	if [ "$pre_downloaded_insights" -eq '1' ]; then
+		prepare_bundle_archive "$dl_archive" ''
 	else
-		base_url="$source_value"
+		detect_platform
+		asset_name="AdGuardHome-insights_${plat_os}_${plat_arch}.tar.gz"
+		if [ "$source_kind" = 'repo' ]; then
+			if [ "$opt_tag" = 'latest' ]; then
+				base_url="https://github.com/${source_value}/releases/latest/download"
+			else
+				base_url="https://github.com/${source_value}/releases/download/${opt_tag}"
+			fi
+		else
+			base_url="$source_value"
+		fi
+		dl_archive="${tmp_root}/${asset_name}"
+		dl_sums="${tmp_root}/checksums.txt"
+		log "downloading ${base_url}/${asset_name}"
+		download_file "${base_url}/${asset_name}" "$dl_archive"
+		if [ -z "$opt_sha256" ]; then
+			download_file "${base_url}/checksums.txt" "$dl_sums"
+		fi
+		prepare_bundle_archive "$dl_archive" "$dl_sums"
 	fi
-	dl_archive="${tmp_root}/${asset_name}"
-	dl_sums="${tmp_root}/checksums.txt"
-	log "downloading ${base_url}/${asset_name}"
-	download_file "${base_url}/${asset_name}" "$dl_archive"
-	if [ -z "$opt_sha256" ]; then
-		download_file "${base_url}/checksums.txt" "$dl_sums"
-	fi
-	prepare_bundle_archive "$dl_archive" "$dl_sums"
 	;;
 source-dir)
 	[ -d "$source_value" ] || die "source dir not found: ${source_value}"
@@ -931,10 +1356,17 @@ fi
 cand_sha="$(sha256_file "$candidate_bin")"
 
 # Preserve stock binary backup; refresh it whenever active binary is stock
-# (e.g., first install OR after an upstream upgrade replaced Insights).
+# (e.g., first install OR after an upstream upgrade replaced Insights) or when
+# update --update-stock pre-validated a newer upstream stock binary.
 cur_ver="$("$target_bin" --version 2>/dev/null | head -n 1 || true)"
 cur_sha="$(sha256_file "$target_bin")"
-if ! version_has_insights "$cur_ver"; then
+if [ -n "$pre_validated_stock_bin" ] && [ -f "$pre_validated_stock_bin" ]; then
+	log "updating stock backup (${pre_validated_stock_ver:-unknown}) -> ${backup_bin}"
+	cp "$pre_validated_stock_bin" "$backup_bin"
+	chmod 0755 "$backup_bin"
+	new_stock_ver="$pre_validated_stock_ver"
+	new_stock_sha="$pre_validated_stock_sha"
+elif ! version_has_insights "$cur_ver"; then
 	log "backing up stock binary (${cur_ver:-unknown}) -> ${backup_bin}"
 	cp "$target_bin" "$backup_bin"
 	chmod 0755 "$backup_bin"

@@ -139,6 +139,8 @@ jobs:
             --targets "linux/386 linux/amd64 linux/arm64 linux/armv6 linux/armv7 darwin/amd64 darwin/arm64" \
             --version "${{ steps.meta.outputs.version }}" \
             --channel development \
+            --tag "${{ steps.meta.outputs.tag }}" \
+            --repo "${{ github.repository }}" \
             --out-dir dist/insights
 
       - name: Publish GitHub Release
@@ -150,6 +152,7 @@ jobs:
             dist/insights/AdGuardHome-insights_*.tar.gz
             dist/insights/adguardhome-insights.sh
             dist/insights/docker-compose.insights.yml
+            dist/insights/version.json
             dist/insights/checksums.txt
 
       - name: Set up QEMU

@@ -14,10 +14,10 @@ index 3856be1c..39853053 100644
  │   ├── lib/                       # Theme aggregation, misc utils
  │   ├── store/types.ts             # Legacy type re-exports (post-Redux)
 diff --git a/client_v2/src/__locales/en.json b/client_v2/src/__locales/en.json
-index 394b3f38..478287ce 100644
+index 394b3f38..316679b9 100644
 --- a/client_v2/src/__locales/en.json
 +++ b/client_v2/src/__locales/en.json
-@@ -497,6 +497,179 @@
+@@ -497,6 +497,198 @@
    "nothing_found": "Nothing found",
    "notify_undo": "Undo",
    "notify_updated": "Updated",
@@ -179,6 +179,25 @@ index 394b3f38..478287ce 100644
 +  "obs_tree_empty": "No hierarchical rows match this filter or search query",
 +  "obs_tree_toggle_aria": "Toggle %label% children",
 +  "obs_truncated_notice": "Truncated at the 200,000 query log scan limit.",
++  "obs_update_action_both": "Update AdGuard Home & Insights",
++  "obs_update_action_insights": "Update Insights",
++  "obs_update_action_options": "Update options",
++  "obs_update_action_upstream_stock": "Update AdGuard Home (stock)",
++  "obs_update_banner_both": "AdGuard Home %upstream% with Insights %insights% is available. <a>Release notes</a>",
++  "obs_update_banner_insights": "AdGuard Home Insights %insights% is available. <a>Release notes</a>",
++  "obs_update_banner_upstream_ahead": "AdGuard Home %upstream% is available (latest Insights %insights% is on %insightsUpstream%).",
++  "obs_update_built_on": "Built on AdGuard Home %version%",
++  "obs_update_check_again": "Check again",
++  "obs_update_cli_hint": "To update or re-apply Insights from the command line, run:",
++  "obs_update_current_label": "Installed",
++  "obs_update_details_btn": "Details",
++  "obs_update_dialog_title": "AdGuard Home & Insights updates",
++  "obs_update_insights_heading": "AdGuard Home Insights",
++  "obs_update_latest_label": "Latest",
++  "obs_update_reapply_note": "Updating to stock AdGuard Home temporarily pauses Insights until you re-apply it once an Insights build for %version% is released (or build from source).",
++  "obs_update_status_available": "Update available",
++  "obs_update_status_up_to_date": "Up to date",
++  "obs_update_upstream_heading": "AdGuard Home",
 +  "obs_upstream_all": "All upstreams",
 +  "obs_window_15m": "15 min",
 +  "obs_window_1h": "1 h",
@@ -223,6 +242,37 @@ index c3743397..505ac5bd 100644
      ])('renders the stats page for %s', async (hash, testid) => {
          window.location.hash = hash;
          render(() => <App />);
+diff --git a/client_v2/src/__tests__/common/ui/Banners.test.tsx b/client_v2/src/__tests__/common/ui/Banners.test.tsx
+index 477f36c1..24fca9b0 100644
+--- a/client_v2/src/__tests__/common/ui/Banners.test.tsx
++++ b/client_v2/src/__tests__/common/ui/Banners.test.tsx
+@@ -5,6 +5,8 @@ import { HashRouter, Route } from '@solidjs/router';
+ 
+ import { copyInDom } from 'panel/__tests__/helpers/copy';
+ 
++import type { InsightsUpdateInfo } from 'panel/api/model/insightsUpdateInfo';
++
+ // We'll mock the stores at the module level and update them per test
+ const mockDashboardState = {
+     isUpdateAvailable: false,
+@@ -14,6 +16,8 @@ const mockDashboardState = {
+     processingUpdate: false,
+     processingVersion: false,
+     dnsVersion: '',
++    insightsUpdate: null as InsightsUpdateInfo | null,
++    updatesModalOpen: false,
+ };
+ 
+ const mockEncryptionState = {
+@@ -28,6 +32,8 @@ vi.mock('panel/stores/dashboard', () => ({
+     },
+     getUpdate: vi.fn(),
+     getVersion: vi.fn(),
++    openUpdatesModal: vi.fn(),
++    closeUpdatesModal: vi.fn(),
+ }));
+ 
+ vi.mock('panel/stores/encryption', () => ({
 diff --git a/client_v2/src/__tests__/services-store.test.ts b/client_v2/src/__tests__/services-store.test.ts
 index f924080b..19a4c784 100644
 --- a/client_v2/src/__tests__/services-store.test.ts
@@ -284,10 +334,18 @@ index f924080b..19a4c784 100644
 +    });
 +});
 diff --git a/client_v2/src/api/generated.ts b/client_v2/src/api/generated.ts
-index 4c75db31..655ccbb2 100644
+index 4c75db31..6241246f 100644
 --- a/client_v2/src/api/generated.ts
 +++ b/client_v2/src/api/generated.ts
-@@ -50,7 +50,19 @@ import type {
+@@ -2,6 +2,7 @@ import type {
+     AccessList,
+     AddUrlRequest,
+     AddressesInfo,
++    BeginUpdateRequest,
+     BlockedServicesAll,
+     BlockedServicesSchedule,
+     CheckConfigRequest,
+@@ -50,7 +51,19 @@ import type {
      SetProtectionRequest,
      SetRulesRequest,
      Stats,
@@ -307,7 +365,24 @@ index 4c75db31..655ccbb2 100644
      TlsConfig,
      TlsConfigBody,
      UpstreamsConfig,
-@@ -300,6 +312,180 @@ export const stats = async (params?: StatsParams, options?: RequestInit): Promis
+@@ -182,10 +195,15 @@ export const getBeginUpdateUrl = () => {
+ /**
+  * @summary Begin auto-upgrade procedure
+  */
+-export const beginUpdate = async (options?: RequestInit): Promise<void> => {
++export const beginUpdate = async (
++    beginUpdateRequest?: BeginUpdateRequest,
++    options?: RequestInit,
++): Promise<void> => {
+     return customFetch<void>(getBeginUpdateUrl(), {
+         ...options,
+         method: 'POST',
++        headers: { 'Content-Type': 'application/json', ...options?.headers },
++        body: JSON.stringify(beginUpdateRequest),
+     });
+ };
+ 
+@@ -300,6 +318,180 @@ export const stats = async (params?: StatsParams, options?: RequestInit): Promis
      });
  };
  
@@ -502,10 +577,27 @@ index 4473c90b..38276e6c 100644
      use_global_blocked_services?: boolean;
      blocked_services?: string[];
 diff --git a/client_v2/src/api/model/index.ts b/client_v2/src/api/model/index.ts
-index 4ef91bf6..edcb3014 100644
+index 4ef91bf6..89e405a1 100644
 --- a/client_v2/src/api/model/index.ts
 +++ b/client_v2/src/api/model/index.ts
-@@ -98,8 +98,51 @@ export * from './serviceGroup';
+@@ -4,6 +4,8 @@ export * from './accessSetRequest';
+ export * from './addressesInfo';
+ export * from './addressInfo';
+ export * from './addUrlRequest';
++export * from './beginUpdateRequest';
++export * from './beginUpdateRequestTarget';
+ export * from './blockedService';
+ export * from './blockedServicesAll';
+ export * from './blockedServicesSchedule';
+@@ -64,6 +66,7 @@ export * from './getQueryLogConfigResponse';
+ export * from './getStatsConfigResponse';
+ export * from './getVersionRequest';
+ export * from './initialConfiguration';
++export * from './insightsUpdateInfo';
+ export * from './lang';
+ export * from './login';
+ export * from './mobileConfigDoHParams';
+@@ -98,8 +101,51 @@ export * from './serviceGroup';
  export * from './setProtectionRequest';
  export * from './setRulesRequest';
  export * from './stats';
@@ -579,6 +671,22 @@ index 85956102..331da236 100644
       */
      limit?: number;
      /**
+diff --git a/client_v2/src/api/model/versionInfo.ts b/client_v2/src/api/model/versionInfo.ts
+index c03f484d..e9f88331 100644
+--- a/client_v2/src/api/model/versionInfo.ts
++++ b/client_v2/src/api/model/versionInfo.ts
+@@ -1,3 +1,5 @@
++import type { InsightsUpdateInfo } from './insightsUpdateInfo';
++
+ /**
+  * Information about the latest available version of AdGuard Home.
+  */
+@@ -8,4 +10,5 @@ export interface VersionInfo {
+     announcement?: string;
+     announcement_url?: string;
+     can_autoupdate?: boolean;
++    insights_update?: InsightsUpdateInfo;
+ }
 diff --git a/client_v2/src/common/styles/colors/dark.css b/client_v2/src/common/styles/colors/dark.css
 index c88799d1..5d5bc0f5 100644
 --- a/client_v2/src/common/styles/colors/dark.css
@@ -625,6 +733,367 @@ index 73cb2bc6..d0df269a 100644
 +    --obs-hm-blocked-ink: var(--red-50);
 +    --obs-hot-ring: var(--orange-50);
  }
+diff --git a/client_v2/src/common/ui/Banners/Banners.module.pcss b/client_v2/src/common/ui/Banners/Banners.module.pcss
+index 98a88539..6db16149 100644
+--- a/client_v2/src/common/ui/Banners/Banners.module.pcss
++++ b/client_v2/src/common/ui/Banners/Banners.module.pcss
+@@ -3,6 +3,16 @@
+     min-width: 110px;
+ }
+ 
++.actionsGroup {
++    display: inline-flex;
++    align-items: center;
++    gap: 8px;
++}
++
++.detailsButton {
++    width: auto;
++}
++
+ .actionLink {
+     font-size: 14px;
+     white-space: nowrap;
+diff --git a/client_v2/src/common/ui/Banners/Banners.tsx b/client_v2/src/common/ui/Banners/Banners.tsx
+index 12b49827..c5a55ba4 100644
+--- a/client_v2/src/common/ui/Banners/Banners.tsx
++++ b/client_v2/src/common/ui/Banners/Banners.tsx
+@@ -8,8 +8,9 @@ import { RoutePath, TLS_WIZARD_QUERY_KEY, linkPathBuilder } from 'panel/componen
+ import intl from 'panel/common/intl';
+ import theme from 'panel/lib/theme';
+ 
+-import { dashboardState, getUpdate } from 'panel/stores/dashboard';
++import { dashboardState, getUpdate, openUpdatesModal } from 'panel/stores/dashboard';
+ import { encryptionState } from 'panel/stores/encryption';
++import { UpdatesDialog } from './UpdatesDialog';
+ import {
+     type BannerSpec,
+     type BannerType,
+@@ -86,116 +87,220 @@ export const Banners = (props: Props) => {
+     );
+ 
+     return (
+-        <Show when={banner()}>
+-            {(spec) => {
+-                const current = spec();
+-
+-                const renderBanner = (): JSX.Element => {
+-                    switch (current.type) {
+-                        case 'tls_expired':
+-                            return (
+-                                <Banner
+-                                    variant="critical"
+-                                    message={intl.getMessage('tls_certificate_expired')}
+-                                    action={
+-                                        <Button
+-                                            variant="secondary"
+-                                            size="very-small"
+-                                            compact
+-                                            onClick={openTlsWizard}
+-                                            class={s.actionButton}
+-                                        >
+-                                            {intl.getMessage('update_button')}
+-                                        </Button>
+-                                    }
+-                                    onClose={() => setDismissed(current)}
+-                                    data-testid="banner-tls-expired"
+-                                />
+-                            );
+-
+-                        case 'tls_expiring':
+-                            return (
+-                                <Banner
+-                                    variant="warning"
+-                                    message={intl.getMessage('tls_certificate_expiring')}
+-                                    action={
+-                                        <Button
+-                                            variant="secondary"
+-                                            size="very-small"
+-                                            compact
+-                                            onClick={openTlsWizard}
+-                                            class={s.actionButton}
+-                                        >
+-                                            {intl.getMessage('update_button')}
+-                                        </Button>
+-                                    }
+-                                    onClose={() => setDismissed(current)}
+-                                    data-testid="banner-tls-expiring"
+-                                />
+-                            );
+-
+-                        case 'update_auto':
+-                            return (
+-                                <Banner
+-                                    variant="info"
+-                                    message={intl.getMessage('update_available', {
+-                                        version: current.version,
+-                                        a: announcementLinkHandler(current.announcementUrl),
+-                                    })}
+-                                    action={
+-                                        <Button
+-                                            variant="primary"
+-                                            size="very-small"
+-                                            compact
+-                                            disabled={dashboardState.processingUpdate}
+-                                            onClick={() => getUpdate()}
+-                                            class={s.actionButton}
+-                                        >
+-                                            {intl.getMessage('update_button')}
+-                                        </Button>
+-                                    }
+-                                    onClose={() => setDismissed(current)}
+-                                    data-testid="banner-update-auto"
+-                                />
+-                            );
+-
+-                        case 'update_manual':
+-                            return (
+-                                <Banner
+-                                    variant="info"
+-                                    message={intl.getMessage('update_available', {
+-                                        version: current.version,
+-                                        a: announcementLinkHandler(current.announcementUrl),
+-                                    })}
+-                                    action={
+-                                        <a
+-                                            href={MANUAL_UPDATE_LINK}
+-                                            target="_blank"
+-                                            rel="noopener noreferrer"
+-                                            class={s.actionLink}
+-                                        >
++        <>
++            <Show when={banner()}>
++                {(spec) => {
++                    const current = spec();
++
++                    const renderBanner = (): JSX.Element => {
++                        switch (current.type) {
++                            case 'tls_expired':
++                                return (
++                                    <Banner
++                                        variant="critical"
++                                        message={intl.getMessage('tls_certificate_expired')}
++                                        action={
++                                            <Button
++                                                variant="secondary"
++                                                size="very-small"
++                                                compact
++                                                onClick={openTlsWizard}
++                                                class={s.actionButton}
++                                            >
++                                                {intl.getMessage('update_button')}
++                                            </Button>
++                                        }
++                                        onClose={() => setDismissed(current)}
++                                        data-testid="banner-tls-expired"
++                                    />
++                                );
++
++                            case 'tls_expiring':
++                                return (
++                                    <Banner
++                                        variant="warning"
++                                        message={intl.getMessage('tls_certificate_expiring')}
++                                        action={
+                                             <Button
+-                                                variant="primary"
++                                                variant="secondary"
+                                                 size="very-small"
+                                                 compact
++                                                onClick={openTlsWizard}
+                                                 class={s.actionButton}
+                                             >
+-                                                {intl.getMessage('update_how_to')}
++                                                {intl.getMessage('update_button')}
+                                             </Button>
+-                                        </a>
++                                        }
++                                        onClose={() => setDismissed(current)}
++                                        data-testid="banner-tls-expiring"
++                                    />
++                                );
++
++                            case 'update_auto':
++                            case 'update_manual': {
++                                const ins = dashboardState.insightsUpdate;
++                                if (ins && dashboardState.isUpdateAvailable) {
++                                    const upOnlyAhead =
++                                        ins.upstream_update_available &&
++                                        !ins.insights_includes_latest_upstream;
++
++                                    if (upOnlyAhead && !ins.insights_update_available) {
++                                        return (
++                                            <Banner
++                                                variant="info"
++                                                message={intl.getMessage(
++                                                    'obs_update_banner_upstream_ahead',
++                                                    {
++                                                        upstream:
++                                                            ins.latest_upstream_version ??
++                                                            current.version,
++                                                        insights:
++                                                            ins.latest_insights_version ?? '',
++                                                        insightsUpstream:
++                                                            ins.latest_insights_upstream_version ??
++                                                            ins.current_upstream_version,
++                                                    },
++                                                )}
++                                                action={
++                                                    <Button
++                                                        variant="primary"
++                                                        size="very-small"
++                                                        compact
++                                                        onClick={() => openUpdatesModal()}
++                                                        class={s.actionButton}
++                                                    >
++                                                        {intl.getMessage('obs_update_action_options')}
++                                                    </Button>
++                                                }
++                                                onClose={() => setDismissed(current)}
++                                                data-testid="banner-update-upstream-ahead"
++                                            />
++                                        );
+                                     }
+-                                    onClose={() => setDismissed(current)}
+-                                    data-testid="banner-update-manual"
+-                                />
+-                            );
+-
+-                        default:
+-                            return null;
+-                    }
+-                };
+-
+-                return <div data-testid="banner-root">{renderBanner()}</div>;
+-            }}
+-        </Show>
++
++                                    const bothIncluded =
++                                        ins.upstream_update_available &&
++                                        ins.insights_includes_latest_upstream;
++                                    const msg = bothIncluded
++                                        ? intl.getMessage('obs_update_banner_both', {
++                                              upstream: ins.latest_upstream_version ?? '',
++                                              insights: ins.latest_insights_version ?? '',
++                                              a: announcementLinkHandler(
++                                                  ins.insights_announcement_url ??
++                                                      current.announcementUrl,
++                                              ),
++                                          })
++                                        : intl.getMessage('obs_update_banner_insights', {
++                                              insights:
++                                                  ins.latest_insights_version ?? current.version,
++                                              a: announcementLinkHandler(
++                                                  ins.insights_announcement_url ??
++                                                      current.announcementUrl,
++                                              ),
++                                          });
++
++                                    return (
++                                        <Banner
++                                            variant="info"
++                                            message={msg}
++                                            action={
++                                                <div class={s.actionsGroup}>
++                                                    <Show when={ins.can_autoupdate_insights}>
++                                                        <Button
++                                                            variant="primary"
++                                                            size="very-small"
++                                                            compact
++                                                            disabled={dashboardState.processingUpdate}
++                                                            onClick={() => getUpdate('insights')}
++                                                            class={s.actionButton}
++                                                        >
++                                                            {intl.getMessage('update_button')}
++                                                        </Button>
++                                                    </Show>
++                                                    <Button
++                                                        variant="secondary"
++                                                        size="very-small"
++                                                        compact
++                                                        onClick={() => openUpdatesModal()}
++                                                        class={s.detailsButton}
++                                                    >
++                                                        {intl.getMessage('obs_update_details_btn')}
++                                                    </Button>
++                                                </div>
++                                            }
++                                            onClose={() => setDismissed(current)}
++                                            data-testid="banner-update-insights"
++                                        />
++                                    );
++                                }
++
++                                if (current.type === 'update_auto') {
++                                    return (
++                                        <Banner
++                                            variant="info"
++                                            message={intl.getMessage('update_available', {
++                                                version: current.version,
++                                                a: announcementLinkHandler(
++                                                    current.announcementUrl,
++                                                ),
++                                            })}
++                                            action={
++                                                <Button
++                                                    variant="primary"
++                                                    size="very-small"
++                                                    compact
++                                                    disabled={dashboardState.processingUpdate}
++                                                    onClick={() => getUpdate()}
++                                                    class={s.actionButton}
++                                                >
++                                                    {intl.getMessage('update_button')}
++                                                </Button>
++                                            }
++                                            onClose={() => setDismissed(current)}
++                                            data-testid="banner-update-auto"
++                                        />
++                                    );
++                                }
++
++                                return (
++                                    <Banner
++                                        variant="info"
++                                        message={intl.getMessage('update_available', {
++                                            version: current.version,
++                                            a: announcementLinkHandler(current.announcementUrl),
++                                        })}
++                                        action={
++                                            <a
++                                                href={MANUAL_UPDATE_LINK}
++                                                target="_blank"
++                                                rel="noopener noreferrer"
++                                                class={s.actionLink}
++                                            >
++                                                <Button
++                                                    variant="primary"
++                                                    size="very-small"
++                                                    compact
++                                                    class={s.actionButton}
++                                                >
++                                                    {intl.getMessage('update_how_to')}
++                                                </Button>
++                                            </a>
++                                        }
++                                        onClose={() => setDismissed(current)}
++                                        data-testid="banner-update-manual"
++                                    />
++                                );
++                            }
++
++                            default:
++                                return null;
++                        }
++                    };
++
++                    return <div data-testid="banner-root">{renderBanner()}</div>;
++                }}
++            </Show>
++            <UpdatesDialog />
++        </>
+     );
+ };
 diff --git a/client_v2/src/common/ui/Icons/Icons.tsx b/client_v2/src/common/ui/Icons/Icons.tsx
 index da5da959..f790f7be 100644
 --- a/client_v2/src/common/ui/Icons/Icons.tsx
@@ -805,6 +1274,115 @@ index a24de97e..16fd7994 100644
  };
  
  export const LocalStorageHelper = {
+diff --git a/client_v2/src/stores/dashboard.ts b/client_v2/src/stores/dashboard.ts
+index 20f87fe9..e31d46e0 100644
+--- a/client_v2/src/stores/dashboard.ts
++++ b/client_v2/src/stores/dashboard.ts
+@@ -15,6 +15,8 @@ import {
+ import { customFetch } from 'panel/api/customFetch';
+ import type { ServerStatus } from 'panel/api/model/serverStatus';
+ import type { VersionInfo } from 'panel/api/model/versionInfo';
++import type { InsightsUpdateInfo } from 'panel/api/model/insightsUpdateInfo';
++import type { BeginUpdateRequestTarget } from 'panel/api/model/beginUpdateRequestTarget';
+ import type { Clients } from 'panel/api/model/clients';
+ import type { ProfileInfo } from 'panel/api/model/profileInfo';
+ import type { Lang } from 'panel/api/model/lang';
+@@ -54,6 +56,8 @@ type DashboardState = {
+     announcementUrl: string;
+     newVersion: string;
+     canAutoUpdate: boolean;
++    insightsUpdate: InsightsUpdateInfo | null;
++    updatesModalOpen: boolean;
+     language: string;
+     isUpdateAvailable: boolean;
+ };
+@@ -85,6 +89,8 @@ const initialState: DashboardState = {
+     announcementUrl: '',
+     newVersion: '',
+     canAutoUpdate: false,
++    insightsUpdate: null,
++    updatesModalOpen: false,
+     language: '',
+     isUpdateAvailable: false,
+ };
+@@ -313,17 +319,31 @@ export const getTimerStatus = async () => {
+     stopTimerStatus = checkStatus(handleRequestSuccess, handleTimerError);
+ };
+ 
++export const openUpdatesModal = () => {
++    setState('updatesModalOpen', true);
++};
++
++export const closeUpdatesModal = () => {
++    setState('updatesModalOpen', false);
++};
++
+ export const getVersion = async (recheck = false) => {
+     setState('processingVersion', true);
+     try {
+         const data: VersionInfo = await getVersionJson({ recheck_now: recheck });
+         const currentVersion =
+             untrack(() => state.dnsVersion) === 'undefined' ? '' : untrack(() => state.dnsVersion);
+-        if (data && !data.disabled && !areEqualVersions(currentVersion, data.new_version)) {
++        const ins = data?.insights_update ?? null;
++        const hasUpdate = ins
++            ? Boolean(ins.insights_update_available || ins.upstream_update_available)
++            : Boolean(data && !areEqualVersions(currentVersion, data.new_version ?? ''));
++
++        if (data && !data.disabled && hasUpdate) {
+             setState({
+-                announcementUrl: data.announcement_url,
+-                newVersion: data.new_version,
+-                canAutoUpdate: data.can_autoupdate,
++                announcementUrl: data.announcement_url ?? '',
++                newVersion: data.new_version ?? '',
++                canAutoUpdate: Boolean(data.can_autoupdate),
++                insightsUpdate: ins,
+                 isUpdateAvailable: true,
+                 processingVersion: false,
+                 checkUpdateFlag: !data.disabled,
+@@ -331,13 +351,16 @@ export const getVersion = async (recheck = false) => {
+             });
+         } else {
+             setState({
++                insightsUpdate: data && !data.disabled ? ins : null,
++                canAutoUpdate: false,
++                isUpdateAvailable: false,
+                 processingVersion: false,
+                 checkUpdateFlag: data ? !data.disabled : false,
+                 versionCheckFailed: false,
+             });
+         }
+         if (recheck && data && !data.disabled) {
+-            if (!areEqualVersions(currentVersion, data.new_version)) {
++            if (hasUpdate) {
+                 addSuccessToast(intl.getMessage('updates_checked'));
+             } else {
+                 addSuccessToast(intl.getMessage('updates_version_equal'));
+@@ -351,8 +374,8 @@ export const getVersion = async (recheck = false) => {
+     }
+ };
+ 
+-export const getUpdate = async () => {
+-    setState('processingUpdate', true);
++export const getUpdate = async (target: BeginUpdateRequestTarget = 'auto') => {
++    setState({ processingUpdate: true, updatesModalOpen: false });
+     const handleRequestError = () => {
+         addNoticeToast(getUpdateFailedMessage());
+         setState('processingUpdate', false);
+@@ -365,7 +388,11 @@ export const getUpdate = async () => {
+         }
+     };
+     try {
+-        await beginUpdate();
++        if (target === 'auto') {
++            await beginUpdate();
++        } else {
++            await beginUpdate({ target });
++        }
+         stopUpdateStatus?.();
+         stopUpdateStatus = checkStatus(handleRequestSuccess, handleRequestError);
+     } catch {
 diff --git a/client_v2/src/stores/services.ts b/client_v2/src/stores/services.ts
 index 2e0d093b..a83bd795 100644
 --- a/client_v2/src/stores/services.ts
@@ -1283,6 +1861,168 @@ index b6913c05..e66d1ca5 100644
  // type check
  var _ client.AddressUpdater = (*clientsContainer)(nil)
  
+diff --git a/internal/home/controlupdate.go b/internal/home/controlupdate.go
+index ef2a0037..5f0e6e49 100644
+--- a/internal/home/controlupdate.go
++++ b/internal/home/controlupdate.go
+@@ -58,6 +58,38 @@ func (web *webAPI) handleVersionJSON(w http.ResponseWriter, r *http.Request) {
+ 		}
+ 	}
+ 
++	if web.insightsUpdater != nil {
++		vi, insInfo, checkErr := web.insightsUpdater.Check(ctx, req.Recheck)
++		if checkErr != nil {
++			aghhttp.ErrorAndLog(ctx, l, r, w, http.StatusBadGateway, "%s", checkErr)
++
++			return
++		}
++		resp.VersionInfo = vi
++		resp.InsightsUpdate = insInfo
++
++		extTLSConf := web.tlsManager.ExtendedTLSConfig()
++		canBind, bindErr := canBindUpdatePrivilegedPorts(ctx, l, extTLSConf)
++		if bindErr != nil {
++			aghhttp.ErrorAndLog(ctx, l, r, w, http.StatusInternalServerError, "%s", bindErr)
++
++			return
++		}
++		if !canBind {
++			if resp.CanAutoUpdate == aghalg.NBTrue {
++				resp.CanAutoUpdate = aghalg.NBFalse
++			}
++			if resp.InsightsUpdate != nil {
++				resp.InsightsUpdate.CanAutoUpdateInsights = false
++				resp.InsightsUpdate.CanAutoUpdateUpstream = false
++			}
++		}
++
++		aghhttp.WriteJSONResponseOK(ctx, l, w, r, resp)
++
++		return
++	}
++
+ 	err = web.requestVersionInfo(ctx, resp, req.Recheck)
+ 	if err != nil {
+ 		// Don't wrap the error, because it's informative enough as is.
+@@ -124,18 +156,16 @@ func (web *webAPI) handleUpdate(w http.ResponseWriter, r *http.Request) {
+ 	ctx := r.Context()
+ 	l := web.logger
+ 
+-	updater := web.conf.updater
+-	if updater.NewVersion() == "" {
+-		aghhttp.ErrorAndLog(
+-			ctx,
+-			l,
+-			r,
+-			w,
+-			http.StatusBadRequest,
+-			"update request isn't allowed now",
+-		)
++	req := &struct {
++		Target string `json:"target"`
++	}{}
++	if r.ContentLength != 0 {
++		err := json.NewDecoder(r.Body).Decode(req)
++		if err != nil {
++			aghhttp.ErrorAndLog(ctx, l, r, w, http.StatusBadRequest, "parsing request: %s", err)
+ 
+-		return
++			return
++		}
+ 	}
+ 
+ 	// Retain the current absolute path of the executable, since the updater is
+@@ -149,11 +179,38 @@ func (web *webAPI) handleUpdate(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 
+-	err = updater.Update(ctx, false)
+-	if err != nil {
+-		aghhttp.ErrorAndLog(ctx, l, r, w, http.StatusInternalServerError, "%s", err)
++	if web.insightsUpdater != nil {
++		err = web.insightsUpdater.Apply(ctx, req.Target)
++		if err != nil {
++			code := http.StatusInternalServerError
++			if errors.Is(err, errInvalidUpdateTarget) || errors.Is(err, errNoUpdateAvailable) {
++				code = http.StatusBadRequest
++			}
++			aghhttp.ErrorAndLog(ctx, l, r, w, code, "%s", err)
+ 
+-		return
++			return
++		}
++	} else {
++		updater := web.conf.updater
++		if updater.NewVersion() == "" {
++			aghhttp.ErrorAndLog(
++				ctx,
++				l,
++				r,
++				w,
++				http.StatusBadRequest,
++				"update request isn't allowed now",
++			)
++
++			return
++		}
++
++		err = updater.Update(ctx, false)
++		if err != nil {
++			aghhttp.ErrorAndLog(ctx, l, r, w, http.StatusInternalServerError, "%s", err)
++
++			return
++		}
+ 	}
+ 
+ 	aghhttp.OK(ctx, web.logger, w)
+@@ -173,13 +230,28 @@ func (web *webAPI) handleUpdate(w http.ResponseWriter, r *http.Request) {
+ // versionResponse is the response for /control/version.json endpoint.
+ type versionResponse struct {
+ 	updater.VersionInfo
+-	Disabled bool `json:"disabled"`
++	Disabled       bool                `json:"disabled"`
++	InsightsUpdate *InsightsUpdateInfo `json:"insights_update,omitempty"`
+ }
+ 
+ // maxPrivilegedPort is the maximum port number.  This only applies to Unix, as
+ // on Windows, [aghnet.CanBindPrivilegedPorts] always returns `true`, `nil`.
+ const maxPrivilegedPort = 1024
+ 
++func canBindUpdatePrivilegedPorts(
++	ctx context.Context,
++	l *slog.Logger,
++	extTLSConf *aghtls.ExtendedTLSConfig,
++) (bool, error) {
++	if extTLSConf.UsesPrivilegedPorts(maxPrivilegedPort) ||
++		config.HTTPConfig.Address.Port() < maxPrivilegedPort ||
++		config.DNS.Port < maxPrivilegedPort {
++		return aghnet.CanBindPrivilegedPorts(ctx, l)
++	}
++
++	return true, nil
++}
++
+ // setAllowedToAutoUpdate sets CanAutoUpdate to true if AdGuard Home is actually
+ // allowed to perform an automatic update by the OS.  l and extTLSConf must not
+ // be nil.
+@@ -192,14 +264,9 @@ func (vr *versionResponse) setAllowedToAutoUpdate(
+ 		return nil
+ 	}
+ 
+-	canUpdate := true
+-	if extTLSConf.UsesPrivilegedPorts(maxPrivilegedPort) ||
+-		config.HTTPConfig.Address.Port() < maxPrivilegedPort ||
+-		config.DNS.Port < maxPrivilegedPort {
+-		canUpdate, err = aghnet.CanBindPrivilegedPorts(ctx, l)
+-		if err != nil {
+-			return fmt.Errorf("checking ability to bind privileged ports: %w", err)
+-		}
++	canUpdate, err := canBindUpdatePrivilegedPorts(ctx, l, extTLSConf)
++	if err != nil {
++		return fmt.Errorf("checking ability to bind privileged ports: %w", err)
+ 	}
+ 
+ 	vr.CanAutoUpdate = aghalg.BoolToNullBool(canUpdate)
 diff --git a/internal/home/dns.go b/internal/home/dns.go
 index 08fb565c..8b281e9b 100644
 --- a/internal/home/dns.go
@@ -1435,6 +2175,143 @@ index 08fb565c..8b281e9b 100644
  // initDNSServer initializes the [context.dnsServer].  To only use the internal
  // proxy, none of the arguments are required, but params must be non-nil and
  // valid.  In other cases all the arguments also must not be nil.  It also must
+diff --git a/internal/home/home.go b/internal/home/home.go
+index 20ea7d1b..f898d6ad 100644
+--- a/internal/home/home.go
++++ b/internal/home/home.go
+@@ -617,7 +617,11 @@ func isUpdateEnabled(
+ 
+ 	switch version.Channel() {
+ 	case
+-		version.ChannelDevelopment,
++		version.ChannelDevelopment:
++		l.DebugContext(ctx, "insights dual update check enabled on development channel")
++
++		return true
++	case
+ 		version.ChannelCandidate:
+ 		if isCustomURL {
+ 			l.DebugContext(ctx, "updates are enabled because custom url is used")
+@@ -705,10 +709,20 @@ func newWeb(ctx context.Context, conf *webConfig) (web *webAPI, err error) {
+ 	}
+ 
+ 	disableUpdate := !isUpdateEnabled(ctx, conf.baseLogger, &conf.opts, conf.isCustomUpdURL)
++	execPath, execErr := os.Executable()
++	if execErr != nil {
++		logger.DebugContext(ctx, "getting executable path for web updater", slogutil.KeyError, execErr)
++	}
++
++	var httpClient *http.Client
++	if config != nil {
++		httpClient = config.Filtering.HTTPClient
++	}
+ 
+ 	webConf := &webAPIConfig{
+ 		CommandConstructor: executil.SystemCommandConstructor{},
+ 		updater:            conf.updater,
++		httpClient:         httpClient,
+ 		logger:             logger,
+ 		baseLogger:         conf.baseLogger,
+ 		confModifier:       conf.configModifier,
+@@ -724,6 +738,7 @@ func newWeb(ctx context.Context, conf *webConfig) (web *webAPI, err error) {
+ 
+ 		workDir:  conf.workDir,
+ 		confPath: conf.confPath,
++		execPath: execPath,
+ 
+ 		ReadTimeout:       readTimeout,
+ 		ReadHeaderTimeout: readHdrTimeout,
+diff --git a/internal/home/web.go b/internal/home/web.go
+index fb167a99..a3b2f160 100644
+--- a/internal/home/web.go
++++ b/internal/home/web.go
+@@ -20,6 +20,7 @@ import (
+ 	"github.com/AdguardTeam/AdGuardHome/internal/aghnet"
+ 	"github.com/AdguardTeam/AdGuardHome/internal/aghtls"
+ 	"github.com/AdguardTeam/AdGuardHome/internal/updater"
++	"github.com/AdguardTeam/AdGuardHome/internal/version"
+ 	"github.com/AdguardTeam/golibs/errors"
+ 	"github.com/AdguardTeam/golibs/logutil/slogutil"
+ 	"github.com/AdguardTeam/golibs/netutil"
+@@ -55,6 +56,9 @@ type webAPIConfig struct {
+ 	// false, it must not be nil.
+ 	updater *updater.Updater
+ 
++	// httpClient is used by insightsUpdater for checking and fetching updates.
++	httpClient *http.Client
++
+ 	// logger is a slog logger used in webAPI. It must not be nil.
+ 	logger *slog.Logger
+ 
+@@ -95,6 +99,9 @@ type webAPIConfig struct {
+ 	// confPath is the configuration file path.
+ 	confPath string
+ 
++	// execPath is the running executable path.
++	execPath string
++
+ 	// pidFilePath is a path to a PID file.
+ 	pidFilePath string
+ 
+@@ -242,6 +249,10 @@ type webAPI struct {
+ 	// pidFilePath is used for cleanup.
+ 	pidFilePath string
+ 
++	// insightsUpdater checks and applies upstream AdGuard Home and Insights
++	// binary updates.
++	insightsUpdater *insightsUpdater
++
+ 	// startTime is the start time of the web API server in Unix milliseconds.
+ 	startTime time.Time
+ }
+@@ -253,18 +264,36 @@ type webAPI struct {
+ func newWebAPI(ctx context.Context, conf *webAPIConfig) (w *webAPI) {
+ 	conf.logger.InfoContext(ctx, "initializing")
+ 
++	var insUpdater *insightsUpdater
++	if !conf.disableUpdate && conf.execPath != "" {
++		insUpdater = newInsightsUpdater(insightsUpdaterConfig{
++			client:         conf.httpClient,
++			logger:         conf.logger,
++			cmdCons:        conf.CommandConstructor,
++			currentVersion: version.Version(),
++			goos:           runtime.GOOS,
++			goarch:         runtime.GOARCH,
++			goarm:          version.GOARM(),
++			gomips:         version.GOMIPS(),
++			workDir:        conf.workDir,
++			confPath:       conf.confPath,
++			execPath:       conf.execPath,
++		})
++	}
++
+ 	w = &webAPI{
+-		conf:           conf,
+-		confModifier:   conf.confModifier,
+-		cmdCons:        conf.CommandConstructor,
+-		httpReg:        conf.httpReg,
+-		logger:         conf.logger,
+-		baseLogger:     conf.baseLogger,
+-		tlsManager:     conf.tlsManager,
+-		auth:           conf.auth,
+-		hostsContainer: conf.hostsContainer,
+-		pidFilePath:    conf.pidFilePath,
+-		startTime:      time.Now(),
++		conf:            conf,
++		confModifier:    conf.confModifier,
++		cmdCons:         conf.CommandConstructor,
++		httpReg:         conf.httpReg,
++		logger:          conf.logger,
++		baseLogger:      conf.baseLogger,
++		tlsManager:      conf.tlsManager,
++		auth:            conf.auth,
++		hostsContainer:  conf.hostsContainer,
++		pidFilePath:     conf.pidFilePath,
++		insightsUpdater: insUpdater,
++		startTime:       time.Now(),
+ 	}
+ 
+ 	clientFS := http.FileServer(http.FS(conf.clientFS))
 diff --git a/internal/stats/http.go b/internal/stats/http.go
 index d8e95085..39c8632a 100644
 --- a/internal/stats/http.go
@@ -1802,13 +2679,34 @@ index a8d7a3d6..3a8682a4 100644
  		if s.IsCached || s.Error != nil {
  			continue
 diff --git a/openapi/openapi.yaml b/openapi/openapi.yaml
-index 96ec08ec..74d677ed 100644
+index 96ec08ec..498852cb 100644
 --- a/openapi/openapi.yaml
 +++ b/openapi/openapi.yaml
-@@ -308,6 +308,436 @@
-                 '$ref': '#/components/schemas/Stats'
-         '400':
-           'description': 'Invalid value of parameter `recent`'
+@@ -183,6 +183,12 @@
+       - 'global'
+       'operationId': 'beginUpdate'
+       'summary': 'Begin auto-upgrade procedure'
++      'requestBody':
++        'required': false
++        'content':
++          'application/json':
++            'schema':
++              '$ref': '#/components/schemas/BeginUpdateRequest'
+       'responses':
+         '200':
+           'description': 'OK.'
+@@ -301,13 +307,443 @@
+           'type': 'integer'
+       'responses':
+         '200':
+-          'description': 'Returns statistics data'
++          'description': 'Returns statistics data'
++          'content':
++            'application/json':
++              'schema':
++                '$ref': '#/components/schemas/Stats'
++        '400':
++          'description': 'Invalid value of parameter `recent`'
 +  '/stats/flow':
 +    'get':
 +      'tags':
@@ -2233,16 +3131,96 @@ index 96ec08ec..74d677ed 100644
 +      'responses':
 +        '200':
 +          'description': 'Returns sampled latency exemplars'
-+          'content':
-+            'application/json':
-+              'schema':
+           'content':
+             'application/json':
+               'schema':
+-                '$ref': '#/components/schemas/Stats'
 +                '$ref': '#/components/schemas/StatsLatencyExemplarsResponse'
-+        '400':
+         '400':
+-          'description': 'Invalid value of parameter `recent`'
 +          'description': 'Invalid query parameter'
    '/stats_reset':
      'post':
        'tags':
-@@ -1782,6 +2212,455 @@
+@@ -1637,6 +2073,17 @@
+             'type': 'string'
+           'type': 'array'
+       'type': 'object'
++    'BeginUpdateRequest':
++      'type': 'object'
++      'description': '/update request payload'
++      'properties':
++        'target':
++          'type': 'string'
++          'enum':
++          - 'auto'
++          - 'insights'
++          - 'upstream'
++          'default': 'auto'
+     'GetVersionRequest':
+       'type': 'object'
+       'description': '/version.json request data'
+@@ -1646,6 +2093,50 @@
+             If false, server will check for a new version data only once in
+             several hours.
+           'type': 'boolean'
++    'InsightsUpdateInfo':
++      'type': 'object'
++      'description': >
++        Combined upstream AdGuard Home and Insights release status.
++      'required':
++      - 'current_upstream_version'
++      - 'upstream_update_available'
++      - 'insights_update_available'
++      - 'insights_includes_latest_upstream'
++      - 'can_autoupdate_insights'
++      - 'can_autoupdate_upstream'
++      'properties':
++        'current_upstream_version':
++          'type': 'string'
++        'current_insights_version':
++          'type': 'string'
++        'latest_upstream_version':
++          'type': 'string'
++        'upstream_announcement_url':
++          'type': 'string'
++        'upstream_update_available':
++          'type': 'boolean'
++        'latest_insights_version':
++          'type': 'string'
++        'latest_insights_upstream_version':
++          'type': 'string'
++        'latest_insights_full_version':
++          'type': 'string'
++        'insights_announcement_url':
++          'type': 'string'
++        'insights_update_available':
++          'type': 'boolean'
++        'insights_includes_latest_upstream':
++          'type': 'boolean'
++        'can_autoupdate_insights':
++          'type': 'boolean'
++        'can_autoupdate_upstream':
++          'type': 'boolean'
++        'reapply_command':
++          'type': 'string'
++        'upstream_error':
++          'type': 'string'
++        'insights_error':
++          'type': 'string'
+     'VersionInfo':
+       'type': 'object'
+       'description': >
+@@ -1669,6 +2160,8 @@
+             https://github.com/AdguardTeam/AdGuardHome/releases/tag/v0.9
+         'can_autoupdate':
+           'type': 'boolean'
++        'insights_update':
++          '$ref': '#/components/schemas/InsightsUpdateInfo'
+     'Stats':
+       'type': 'object'
+       'description': 'Server statistics data'
+@@ -1782,6 +2275,455 @@
              statistics.
      'PutStatsConfigUpdateRequest':
        '$ref': '#/components/schemas/GetStatsConfigResponse'

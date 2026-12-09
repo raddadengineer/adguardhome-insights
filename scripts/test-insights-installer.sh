@@ -93,6 +93,9 @@ fi
 bundle_path="${dist_dir}/AdGuardHome-insights_${host_os}_${host_arch}.tar.gz"
 [ -f "$bundle_path" ] || { echo "missing bundle: $bundle_path" 1>&2; exit 1; }
 [ -f "${dist_dir}/checksums.txt" ] || { echo 'missing checksums.txt' 1>&2; exit 1; }
+[ -f "${dist_dir}/version.json" ] || { echo 'missing version.json' 1>&2; exit 1; }
+grep -q "\"download_${host_os}_${host_arch}\"" "${dist_dir}/version.json"
+grep -q "\"sha256_${host_os}_${host_arch}\"" "${dist_dir}/version.json"
 
 # Minimal valid configuration accepted by AdGuardHome --check-config.
 cat > "${install_dir}/AdGuardHome.yaml" <<EOF
@@ -182,9 +185,65 @@ echo '7) testing reinstall from remembered manifest (updates stock backup to v0.
 "${install_dir}/AdGuardHome.stock.bak" --version | grep -q 'v0.107.58'
 "$cli_bin" status --dir "$install_dir" --no-service --strict >/dev/null
 
-echo '8) testing rollback restores stock v0.107.58 & cleans up...'
+echo '8) testing check-update and update --update-stock with local file:// manifests...'
+mock_remote="${tmp_root}/mock-remote"
+mkdir -p "${mock_remote}/up-src/AdGuardHome"
+cat > "${mock_remote}/up-src/AdGuardHome/AdGuardHome" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+	echo 'AdGuard Home, version v1.0.1'
+	exit 0
+fi
+exit 0
+EOF
+chmod 0755 "${mock_remote}/up-src/AdGuardHome/AdGuardHome"
+tar -C "${mock_remote}/up-src" -czf "${mock_remote}/AdGuardHome_${host_os}_${host_arch}.tar.gz" AdGuardHome
+
+cat > "${mock_remote}/upstream-version.json" <<EOF
+{
+  "version": "v1.0.1",
+  "announcement_url": "https://example.test/up/v1.0.1",
+  "download_${host_os}_${host_arch}": "file://${mock_remote}/AdGuardHome_${host_os}_${host_arch}.tar.gz"
+}
+EOF
+
+host_bundle_sha="$(grep "AdGuardHome-insights_${host_os}_${host_arch}.tar.gz" "${dist_dir}/checksums.txt" | awk '{print $1}')"
+cat > "${mock_remote}/insights-version.json" <<EOF
+{
+  "version": "v1.0.1+insights.99.0.0.abc1234",
+  "insights_version": "v99.0.0",
+  "upstream_version": "v1.0.1",
+  "announcement_url": "https://example.test/ins/v99.0.0",
+  "download_${host_os}_${host_arch}": "file://${bundle_path}",
+  "sha256_${host_os}_${host_arch}": "${host_bundle_sha}"
+}
+EOF
+
+chk_out="$("$cli_bin" check-update \
+	--dir "$install_dir" \
+	--upstream-version-url "file://${mock_remote}/upstream-version.json" \
+	--insights-version-url "file://${mock_remote}/insights-version.json")"
+printf '%s\n' "$chk_out" | grep -q 'Status:               UPDATE_AVAILABLE'
+rc=0
+"$cli_bin" check-update \
+	--dir "$install_dir" \
+	--upstream-version-url "file://${mock_remote}/upstream-version.json" \
+	--insights-version-url "file://${mock_remote}/insights-version.json" \
+	--strict >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq '10' ]
+
+"$cli_bin" update \
+	--dir "$install_dir" \
+	--update-stock \
+	--upstream-version-url "file://${mock_remote}/upstream-version.json" \
+	--insights-version-url "file://${mock_remote}/insights-version.json" \
+	--no-service
+"${install_dir}/AdGuardHome" --version | grep -qi 'insights'
+"${install_dir}/AdGuardHome.stock.bak" --version | grep -q 'v1.0.1'
+
+echo '9) testing rollback restores stock v1.0.1 & cleans up...'
 "$cli_bin" rollback --dir "$install_dir" --no-service --remove-cli
-"${install_dir}/AdGuardHome" --version | grep -q 'v0.107.58'
+"${install_dir}/AdGuardHome" --version | grep -q 'v1.0.1'
 [ ! -f "${install_dir}/.insights-overlay.env" ]
 [ ! -e "$cli_bin" ]
 out_rb="$(sh "$installer" status --dir "$install_dir" --no-service)"
