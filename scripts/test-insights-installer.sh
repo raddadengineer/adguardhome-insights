@@ -165,7 +165,7 @@ sh "$installer" install \
 	--no-service
 [ -L "$cli_bin" ]
 "${install_dir}/AdGuardHome" --version | grep -qi 'insights'
-"${install_dir}/AdGuardHome" -v --version | grep -q 'v1.0.0+insights\.'
+"${install_dir}/AdGuardHome" -v --version | grep -Eq 'v[0-9]+\.[0-9]+\.[0-9]+\+insights\.'
 "${install_dir}/AdGuardHome" -v --version | grep -q 'Channel: development'
 "${install_dir}/AdGuardHome.stock.bak" --version | grep -q 'v0.107.57'
 sh "$installer" status --dir "$install_dir" --no-service --strict >/dev/null
@@ -191,7 +191,7 @@ mkdir -p "${mock_remote}/up-src/AdGuardHome"
 cat > "${mock_remote}/up-src/AdGuardHome/AdGuardHome" <<'EOF'
 #!/bin/sh
 if [ "${1:-}" = "--version" ]; then
-	echo 'AdGuard Home, version v1.0.1'
+	echo 'AdGuard Home, version v9.0.0'
 	exit 0
 fi
 exit 0
@@ -201,8 +201,8 @@ tar -C "${mock_remote}/up-src" -czf "${mock_remote}/AdGuardHome_${host_os}_${hos
 
 cat > "${mock_remote}/upstream-version.json" <<EOF
 {
-  "version": "v1.0.1",
-  "announcement_url": "https://example.test/up/v1.0.1",
+  "version": "v9.0.0",
+  "announcement_url": "https://example.test/up/v9.0.0",
   "download_${host_os}_${host_arch}": "file://${mock_remote}/AdGuardHome_${host_os}_${host_arch}.tar.gz"
 }
 EOF
@@ -210,9 +210,9 @@ EOF
 host_bundle_sha="$(grep "AdGuardHome-insights_${host_os}_${host_arch}.tar.gz" "${dist_dir}/checksums.txt" | awk '{print $1}')"
 cat > "${mock_remote}/insights-version.json" <<EOF
 {
-  "version": "v1.0.1+insights.99.0.0.abc1234",
+  "version": "v9.0.0+insights.99.0.0.abc1234",
   "insights_version": "v99.0.0",
-  "upstream_version": "v1.0.1",
+  "upstream_version": "v9.0.0",
   "announcement_url": "https://example.test/ins/v99.0.0",
   "download_${host_os}_${host_arch}": "file://${bundle_path}",
   "sha256_${host_os}_${host_arch}": "${host_bundle_sha}"
@@ -239,11 +239,21 @@ rc=0
 	--insights-version-url "file://${mock_remote}/insights-version.json" \
 	--no-service
 "${install_dir}/AdGuardHome" --version | grep -qi 'insights'
-"${install_dir}/AdGuardHome.stock.bak" --version | grep -q 'v1.0.1'
+"${install_dir}/AdGuardHome.stock.bak" --version | grep -q 'v9.0.0'
 
-echo '9) testing rollback restores stock v1.0.1 & cleans up...'
+echo '9) testing stock downgrade protection on reinstall...'
+write_mock_stock 'v99.0.0'
+if "$cli_bin" reinstall --dir "$install_dir" --bundle "$bundle_path" --no-service >/dev/null 2>&1; then
+	echo 'expected reinstall to refuse downgrading newer stock v99.0.0 without --force' 1>&2
+	exit 1
+fi
+"$cli_bin" reinstall --dir "$install_dir" --bundle "$bundle_path" --no-service --force
+"${install_dir}/AdGuardHome" --version | grep -qi 'insights'
+"${install_dir}/AdGuardHome.stock.bak" --version | grep -q 'v99.0.0'
+
+echo '10) testing rollback restores stock v99.0.0 & cleans up...'
 "$cli_bin" rollback --dir "$install_dir" --no-service --remove-cli
-"${install_dir}/AdGuardHome" --version | grep -q 'v1.0.1'
+"${install_dir}/AdGuardHome" --version | grep -q 'v99.0.0'
 [ ! -f "${install_dir}/.insights-overlay.env" ]
 [ ! -e "$cli_bin" ]
 out_rb="$(sh "$installer" status --dir "$install_dir" --no-service)"

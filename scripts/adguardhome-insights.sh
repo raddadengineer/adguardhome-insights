@@ -60,7 +60,12 @@ Common Options:
   --update-stock         Also update AdGuardHome.stock.bak to latest upstream
   --allow-stock-only     Allow installing latest stock AdGuard Home temporarily
                          if Insights has not released for that upstream yet
-  --force                Force update even when already on the latest version
+  --force                Force update even when already on the latest version,
+                         or bypass the stock downgrade check on reinstall
+  --build-from-upstream  Build Insights from the overlay repo onto the active
+                         or latest upstream AdGuard Home (requires git, go, npm)
+  --upstream-version <v> Target upstream AdGuard Home tag (or "latest") when
+                         building from upstream (implies --build-from-upstream)
   -h, --help             Print this help message
 
 Source Options (for install / reinstall; pick one):
@@ -134,6 +139,8 @@ opt_insights_ver_url="${ADGUARD_INSIGHTS_VERSION_URL:-}"
 opt_update_stock='0'
 opt_allow_stock_only='0'
 opt_force='0'
+opt_build_from_upstream='0'
+opt_upstream_version=''
 cli_source_set='0'
 
 need_arg() {
@@ -268,6 +275,16 @@ while [ "$#" -gt 0 ]; do
 	--force)
 		opt_force='1'
 		shift
+		;;
+	--build-from-upstream)
+		opt_build_from_upstream='1'
+		shift
+		;;
+	--upstream-version)
+		need_arg "$@"
+		opt_upstream_version="$2"
+		opt_build_from_upstream='1'
+		shift 2
 		;;
 	-h|--help)
 		usage
@@ -929,6 +946,8 @@ pre_validated_stock_bin=''
 pre_validated_stock_ver=''
 pre_validated_stock_sha=''
 pre_downloaded_insights='0'
+target_upstr=''
+ver_repo="$DEFAULT_GITHUB_REPO"
 
 if [ "$subcmd" = 'check-update' ] || [ "$subcmd" = 'update' ]; then
 	load_manifest "$manifest_file" || true
@@ -1058,7 +1077,7 @@ if [ "$subcmd" = 'check-update' ] || [ "$subcmd" = 'update' ]; then
 
 		printf 'Status:               UPDATE_AVAILABLE\n'
 		if [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '0' ] && [ "$ins_avail" -eq '0' ]; then
-			printf 'Recommended:          sudo %s update --update-stock --allow-stock-only (or wait for Insights on %s)\n' "$SCRIPT_NAME" "$latest_upstr"
+			printf 'Recommended:          sudo %s update --build-from-upstream (requires git/go/npm) or wait for Insights on %s\n' "$SCRIPT_NAME" "$latest_upstr"
 		elif [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '1' ]; then
 			printf 'Recommended:          sudo %s update --update-stock\n' "$SCRIPT_NAME"
 		else
@@ -1099,63 +1118,71 @@ if [ "$subcmd" = 'check-update' ] || [ "$subcmd" = 'update' ]; then
 	fi
 
 	# Handle upstream ahead when prebuilt Insights doesn't include it yet.
-	if [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '0' ] && [ "$opt_update_stock" -eq '1' ] && [ -z "$opt_source_dir" ] && [ "$opt_allow_stock_only" -eq '0' ]; then
-		die "upstream ${latest_upstr} is newer than latest Insights (${latest_ins} on ${latest_ins_upstr}); pass --allow-stock-only or --source-dir <path>"
-	fi
-
-	if [ "$opt_allow_stock_only" -eq '1' ] && [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '0' ] && [ -z "$opt_source_dir" ]; then
-		[ -n "$pre_validated_stock_bin" ] || die 'stock binary was not prepared'
-		orig_owner="$(file_owner_group "$target_bin")"
-		orig_caps="$(file_caps "$target_bin")"
-		cp "$pre_validated_stock_bin" "$staged_bin"
-		apply_owner_caps "$staged_bin" "$orig_owner" "$orig_caps"
-
-		svc_mgr="$(detect_service_mgr)"
-		was_active='0'
-		if [ "$svc_mgr" != 'none' ] && service_is_active "$svc_mgr"; then
-			was_active='1'
-			log "stopping ${opt_service} (${svc_mgr})..."
-			service_stop "$svc_mgr"
-		fi
-		cp "$pre_validated_stock_bin" "$backup_bin"
-		chmod 0755 "$backup_bin"
-		mv -f "$staged_bin" "$target_bin"
-		if [ "$was_active" -eq '1' ]; then
-			service_start "$svc_mgr"
-		fi
-		new_insights_ver="${m_insights_version:-$cur_ver}"
-		new_insights_sha="${m_insights_sha256:-}"
-		new_stock_ver="$pre_validated_stock_ver"
-		new_stock_sha="$pre_validated_stock_sha"
-		source_kind="${m_source_kind:-repo}"
-		source_value="${m_source_value:-$DEFAULT_GITHUB_REPO}"
-		saved_cli_path="${m_cli_path:-}"
-		write_manifest "$manifest_file"
-		log "updated AdGuard Home to stock ${pre_validated_stock_ver}; run 'sudo adguardhome-insights reinstall' once Insights for ${latest_upstr} releases"
-		exit 0
-	fi
-
-	if [ -z "$opt_source_dir" ]; then
-		[ -n "$ins_dl_url" ] || die "no Insights download URL found for ${plat_key} in ${ins_ver_url}"
-		[ -n "$ins_dl_sha" ] || die "no SHA-256 checksum found for ${plat_key} in ${ins_ver_url}"
+	if [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '0' ] && [ "$opt_build_from_upstream" -eq '1' ]; then
+		target_upstr="$latest_upstr"
+		[ -n "$target_upstr" ] || die 'failed to determine latest upstream version to build onto'
 		cli_source_set='1'
-		source_kind='repo'
-		source_value="${ver_repo}"
-		opt_sha256="$ins_dl_sha"
-		dl_archive="${tmp_root}/$(basename "$ins_dl_url")"
-		log "downloading Insights (${latest_ins:-latest}): ${ins_dl_url}"
-		download_file "$ins_dl_url" "$dl_archive"
-		pre_downloaded_insights='1'
+		source_kind='upstream-build'
+		source_value="${opt_source_dir:-$ver_repo}"
 	else
-		cli_source_set='1'
-		source_kind='source-dir'
-		source_value="$(abs_path "$opt_source_dir")"
+		if [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '0' ] && [ "$opt_update_stock" -eq '1' ] && [ -z "$opt_source_dir" ] && [ "$opt_allow_stock_only" -eq '0' ]; then
+			die "upstream ${latest_upstr} is newer than latest Insights (${latest_ins} on ${latest_ins_upstr}); pass --build-from-upstream (requires git/go/npm), --allow-stock-only, or --source-dir <path>"
+		fi
+
+		if [ "$opt_allow_stock_only" -eq '1' ] && [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '0' ] && [ -z "$opt_source_dir" ]; then
+			[ -n "$pre_validated_stock_bin" ] || die 'stock binary was not prepared'
+			orig_owner="$(file_owner_group "$target_bin")"
+			orig_caps="$(file_caps "$target_bin")"
+			cp "$pre_validated_stock_bin" "$staged_bin"
+			apply_owner_caps "$staged_bin" "$orig_owner" "$orig_caps"
+
+			svc_mgr="$(detect_service_mgr)"
+			was_active='0'
+			if [ "$svc_mgr" != 'none' ] && service_is_active "$svc_mgr"; then
+				was_active='1'
+				log "stopping ${opt_service} (${svc_mgr})..."
+				service_stop "$svc_mgr"
+			fi
+			cp "$pre_validated_stock_bin" "$backup_bin"
+			chmod 0755 "$backup_bin"
+			mv -f "$staged_bin" "$target_bin"
+			if [ "$was_active" -eq '1' ]; then
+				service_start "$svc_mgr"
+			fi
+			new_insights_ver="${m_insights_version:-$cur_ver}"
+			new_insights_sha="${m_insights_sha256:-}"
+			new_stock_ver="$pre_validated_stock_ver"
+			new_stock_sha="$pre_validated_stock_sha"
+			source_kind="${m_source_kind:-repo}"
+			source_value="${m_source_value:-$DEFAULT_GITHUB_REPO}"
+			saved_cli_path="${m_cli_path:-}"
+			write_manifest "$manifest_file"
+			log "updated AdGuard Home to stock ${pre_validated_stock_ver}; run 'sudo adguardhome-insights reinstall' once Insights for ${latest_upstr} releases"
+			exit 0
+		fi
+
+		if [ -z "$opt_source_dir" ]; then
+			[ -n "$ins_dl_url" ] || die "no Insights download URL found for ${plat_key} in ${ins_ver_url}"
+			[ -n "$ins_dl_sha" ] || die "no SHA-256 checksum found for ${plat_key} in ${ins_ver_url}"
+			cli_source_set='1'
+			source_kind='repo'
+			source_value="${ver_repo}"
+			opt_sha256="$ins_dl_sha"
+			dl_archive="${tmp_root}/$(basename "$ins_dl_url")"
+			log "downloading Insights (${latest_ins:-latest}): ${ins_dl_url}"
+			download_file "$ins_dl_url" "$dl_archive"
+			pre_downloaded_insights='1'
+		else
+			cli_source_set='1'
+			source_kind='source-dir'
+			source_value="$(abs_path "$opt_source_dir")"
+		fi
 	fi
 fi
 
 if [ "$subcmd" = 'reinstall' ]; then
 	if ! load_manifest "$manifest_file"; then
-		if [ "$cli_source_set" -eq '0' ]; then
+		if [ "$cli_source_set" -eq '0' ] && [ "$opt_build_from_upstream" -eq '0' ]; then
 			die "no saved overlay manifest at ${manifest_file}; run 'install' or pass source options"
 		fi
 	fi
@@ -1195,45 +1222,71 @@ if [ "$subcmd" = 'reinstall' ]; then
 fi
 
 if [ "$subcmd" != 'update' ]; then
-	# Validate exactly one source was chosen.
-	src_count=0
-	source_kind=''
-	source_value=''
-	if [ -n "$opt_binary" ]; then
-		src_count=$((src_count + 1))
-		source_kind='binary'
-		source_value="$(abs_path "$opt_binary")"
-	fi
-	if [ -n "$opt_bundle" ]; then
-		src_count=$((src_count + 1))
-		source_kind='bundle'
-		source_value="$(abs_path "$opt_bundle")"
-	fi
-	if [ -n "$opt_url" ]; then
-		src_count=$((src_count + 1))
-		source_kind='url'
-		source_value="${opt_url%/}"
-	fi
-	if [ -n "$opt_repo" ]; then
-		src_count=$((src_count + 1))
-		source_kind='repo'
-		source_value="$opt_repo"
-	fi
-	if [ -n "$opt_source_dir" ]; then
-		src_count=$((src_count + 1))
-		source_kind='source-dir'
-		source_value="$(abs_path "$opt_source_dir")"
-	fi
+	if [ "$opt_build_from_upstream" -eq '1' ]; then
+		resolve_version_urls
+		if [ -n "$opt_upstream_version" ] && [ "$opt_upstream_version" != 'latest' ]; then
+			target_upstr="$(normalize_ver "$opt_upstream_version")"
+		else
+			pre_cur_ver="$("$target_bin" --version 2>/dev/null | head -n 1 || true)"
+			if [ "$subcmd" = 'reinstall' ] && [ -n "$pre_cur_ver" ] && ! version_has_insights "$pre_cur_ver"; then
+				parse_ver_parts "$pre_cur_ver"
+				target_upstr="$pv_upstream"
+			fi
+			if [ -z "$target_upstr" ]; then
+				[ -n "$tmp_root" ] || tmp_root="$(mktemp -d "${TMPDIR:-/tmp}/agh-insights-install.XXXXXX")"
+				up_meta="${tmp_root}/upstream-version.json"
+				download_file "$up_ver_url" "$up_meta"
+				target_upstr="$(normalize_ver "$(json_get_string "$up_meta" 'version')")"
+			fi
+		fi
+		[ -n "$target_upstr" ] || die "failed to resolve upstream AdGuard Home target version"
+		source_kind='upstream-build'
+		if [ -n "$opt_source_dir" ]; then
+			source_value="$(abs_path "$opt_source_dir")"
+		else
+			source_value="$ver_repo"
+		fi
+	else
+		# Validate exactly one source was chosen.
+		src_count=0
+		source_kind=''
+		source_value=''
+		if [ -n "$opt_binary" ]; then
+			src_count=$((src_count + 1))
+			source_kind='binary'
+			source_value="$(abs_path "$opt_binary")"
+		fi
+		if [ -n "$opt_bundle" ]; then
+			src_count=$((src_count + 1))
+			source_kind='bundle'
+			source_value="$(abs_path "$opt_bundle")"
+		fi
+		if [ -n "$opt_url" ]; then
+			src_count=$((src_count + 1))
+			source_kind='url'
+			source_value="${opt_url%/}"
+		fi
+		if [ -n "$opt_repo" ]; then
+			src_count=$((src_count + 1))
+			source_kind='repo'
+			source_value="$opt_repo"
+		fi
+		if [ -n "$opt_source_dir" ]; then
+			src_count=$((src_count + 1))
+			source_kind='source-dir'
+			source_value="$(abs_path "$opt_source_dir")"
+		fi
 
-	if [ "$src_count" -eq '0' ] && [ "$subcmd" = 'install' ]; then
-		src_count=1
-		source_kind='repo'
-		source_value="$DEFAULT_GITHUB_REPO"
-		log "using default GitHub Releases source: ${DEFAULT_GITHUB_REPO} (tag: ${opt_tag})"
-	fi
+		if [ "$src_count" -eq '0' ] && [ "$subcmd" = 'install' ]; then
+			src_count=1
+			source_kind='repo'
+			source_value="$DEFAULT_GITHUB_REPO"
+			log "using default GitHub Releases source: ${DEFAULT_GITHUB_REPO} (tag: ${opt_tag})"
+		fi
 
-	if [ "$src_count" -ne '1' ]; then
-		die 'specify at most one source (--binary, --bundle, --url, --repo, or --source-dir)'
+		if [ "$src_count" -ne '1' ]; then
+			die 'specify at most one source (--binary, --bundle, --url, --repo, --source-dir, or --build-from-upstream)'
+		fi
 	fi
 fi
 
@@ -1340,6 +1393,35 @@ source-dir)
 	)
 	prepare_bundle_archive "${build_out}/AdGuardHome-insights_${plat_os}_${plat_arch}.tar.gz" "${build_out}/checksums.txt"
 	;;
+upstream-build)
+	for req_cmd in git go npm; do
+		command -v "$req_cmd" >/dev/null 2>&1 \
+			|| die "--build-from-upstream requires '${req_cmd}' to be installed"
+	done
+	detect_platform
+	if [ -n "$opt_source_dir" ] && [ -f "${source_value}/scripts/build-insights-bundle.sh" ] && [ -f "${source_value}/UPSTREAM_REF" ]; then
+		overlay_checkout="$source_value"
+	else
+		overlay_checkout="${tmp_root}/insights-repo"
+		repo_url="https://github.com/${ver_repo}.git"
+		log "cloning ${ver_repo} to build Insights onto ${target_upstr}..."
+		git clone -q --depth 1 "$repo_url" "$overlay_checkout" \
+			|| die "failed to clone ${repo_url}"
+	fi
+	build_out="${tmp_root}/src-dist"
+	log "building Insights onto upstream ${target_upstr} (target=${plat_os}/${plat_arch})..."
+	(
+		cd "$overlay_checkout"
+		set -- --upstream-ref "$target_upstr" --targets "${plat_os}/${plat_arch}" --out-dir "$build_out"
+		if [ -n "$opt_upstream_ver_url" ]; then
+			set -- "$@" --upstream-version-url "$opt_upstream_ver_url"
+		fi
+		sh ./scripts/build-insights-bundle.sh "$@"
+	)
+	prepare_bundle_archive "${build_out}/AdGuardHome-insights_${plat_os}_${plat_arch}.tar.gz" "${build_out}/checksums.txt"
+	source_kind='repo'
+	source_value="$ver_repo"
+	;;
 esac
 
 chmod 0755 "$candidate_bin"
@@ -1360,6 +1442,18 @@ cand_sha="$(sha256_file "$candidate_bin")"
 # update --update-stock pre-validated a newer upstream stock binary.
 cur_ver="$("$target_bin" --version 2>/dev/null | head -n 1 || true)"
 cur_sha="$(sha256_file "$target_bin")"
+
+# Guard against silently downgrading a newer stock AdGuard Home binary to an
+# older Insights base during reinstall/install.
+if ! version_has_insights "$cur_ver"; then
+	parse_ver_parts "$cur_ver"
+	guard_cur_upstr="$pv_upstream"
+	parse_ver_parts "$cand_ver"
+	guard_cand_upstr="$pv_upstream"
+	if [ -n "$guard_cur_upstr" ] && [ -n "$guard_cand_upstr" ] && [ "$(semver_cmp "$guard_cand_upstr" "$guard_cur_upstr")" -lt 0 ] && [ "$opt_force" -eq '0' ]; then
+		die "refusing to downgrade stock AdGuard Home ${guard_cur_upstr} to Insights built on ${guard_cand_upstr}; wait for an Insights release on ${guard_cur_upstr}, run with --build-from-upstream (requires git, go, npm) to build Insights onto ${guard_cur_upstr}, or pass --force"
+	fi
+fi
 if [ -n "$pre_validated_stock_bin" ] && [ -f "$pre_validated_stock_bin" ]; then
 	log "updating stock backup (${pre_validated_stock_ver:-unknown}) -> ${backup_bin}"
 	cp "$pre_validated_stock_bin" "$backup_bin"
@@ -1480,7 +1574,7 @@ write_manifest "$manifest_file"
 
 log "installed Insights overlay (${cand_ver})"
 if [ -n "$saved_cli_path" ]; then
-	log "helper ready: sudo ${saved_cli_path} status | reinstall | rollback"
+	log "helper ready: sudo ${saved_cli_path} status | check-update | update | reinstall | rollback"
 else
 	log "helper saved at: ${self_copy}"
 fi

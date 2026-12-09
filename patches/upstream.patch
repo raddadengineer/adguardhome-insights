@@ -1,8 +1,8 @@
 diff --git a/client_v2/AGENTS.md b/client_v2/AGENTS.md
-index 3856be1c..39853053 100644
+index 80480240..623bfc5c 100644
 --- a/client_v2/AGENTS.md
 +++ b/client_v2/AGENTS.md
-@@ -93,8 +93,9 @@ client_v2/
+@@ -99,8 +99,9 @@ client_v2/
  │   ├── components/                # Feature/page components (Dashboard, Clients, QueryLog, …)
  │   │   ├── App/                   # Root component — HashRouter + layout + <Route>s
  │   │   ├── Routes/Paths.ts        # Route path constants
@@ -14,7 +14,7 @@ index 3856be1c..39853053 100644
  │   ├── lib/                       # Theme aggregation, misc utils
  │   ├── store/types.ts             # Legacy type re-exports (post-Redux)
 diff --git a/client_v2/src/__locales/en.json b/client_v2/src/__locales/en.json
-index 394b3f38..316679b9 100644
+index 75c41972..5183195d 100644
 --- a/client_v2/src/__locales/en.json
 +++ b/client_v2/src/__locales/en.json
 @@ -497,6 +497,198 @@
@@ -217,10 +217,10 @@ index 394b3f38..316679b9 100644
    "out_of_range_error": "The address must not be within the DHCP range %start%–%end%",
    "parental_control": "Parental Control",
 diff --git a/client_v2/src/__tests__/app-routing.test.tsx b/client_v2/src/__tests__/app-routing.test.tsx
-index c3743397..505ac5bd 100644
+index d12bc647..25f618c6 100644
 --- a/client_v2/src/__tests__/app-routing.test.tsx
 +++ b/client_v2/src/__tests__/app-routing.test.tsx
-@@ -60,6 +60,11 @@ vi.mock('panel/components/Stats', () => ({
+@@ -61,6 +61,11 @@ vi.mock('panel/components/Stats', () => ({
      TopUpstreamsPage: () => <div data-testid="route-top-upstreams" />,
      UpstreamAvgTimePage: () => <div data-testid="route-upstream-avg-time" />,
  }));
@@ -232,7 +232,7 @@ index c3743397..505ac5bd 100644
  
  import App from '../components/App';
  
-@@ -78,6 +83,9 @@ describe('App routing', () => {
+@@ -79,6 +84,9 @@ describe('App routing', () => {
          ['#/top_blocked_domains', 'route-top-blocked-domains'],
          ['#/top_upstreams', 'route-top-upstreams'],
          ['#/upstream_avg_time', 'route-upstream-avg-time'],
@@ -273,68 +273,8 @@ index 477f36c1..24fca9b0 100644
  }));
  
  vi.mock('panel/stores/encryption', () => ({
-diff --git a/client_v2/src/__tests__/services-store.test.ts b/client_v2/src/__tests__/services-store.test.ts
-index f924080b..19a4c784 100644
---- a/client_v2/src/__tests__/services-store.test.ts
-+++ b/client_v2/src/__tests__/services-store.test.ts
-@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
- vi.mock('panel/api/generated', () => ({
-     blockedServicesSchedule: mocks.blockedServicesSchedule,
-     blockedServicesAll: mocks.blockedServicesAll,
--    blockedServicesScheduleUpdate: vi.fn(),
-+    blockedServicesScheduleUpdate: vi.fn().mockResolvedValue(undefined),
- }));
- vi.mock('panel/stores/toasts', () => ({
-     addErrorToast: mocks.addErrorToast,
-@@ -22,7 +22,13 @@ vi.mock('panel/common/intl', async () =>
-     (await import('panel/__tests__/helpers/copy')).createIntlMock(),
- );
- 
--import { getBlockedServices, getAllBlockedServices, servicesState } from 'panel/stores/services';
-+import {
-+    getBlockedServices,
-+    getAllBlockedServices,
-+    blockService,
-+    allowBlockedService,
-+    servicesState,
-+} from 'panel/stores/services';
- import { resetStore } from 'panel/__tests__/helpers/resetStore';
- 
- describe('getBlockedServices — initialized flag', () => {
-@@ -72,3 +78,31 @@ describe('getAllBlockedServices — allInitialized flag', () => {
-         expect(mocks.addErrorToast).toHaveBeenCalled();
-     });
- });
-+
-+describe('blockService and allowBlockedService', () => {
-+    beforeEach(() => {
-+        vi.clearAllMocks();
-+        resetStore(servicesState, {
-+            initialized: true,
-+            list: { ids: [] },
-+            allServices: [
-+                { id: 'tiktok', name: 'TikTok', icon_svg: '', rules: [], group_id: 'social_network' },
-+            ],
-+        });
-+    });
-+
-+    it('blocks and allows a service and emits undo toasts', async () => {
-+        mocks.blockedServicesSchedule
-+            .mockResolvedValueOnce({ ids: [] })
-+            .mockResolvedValueOnce({ ids: ['tiktok'] });
-+        await getBlockedServices();
-+        const blocked = await blockService('tiktok');
-+        expect(blocked).toBe(true);
-+        expect(mocks.addSuccessToast).toHaveBeenCalledTimes(1);
-+
-+        mocks.blockedServicesSchedule.mockResolvedValueOnce({ ids: [] });
-+        const allowed = await allowBlockedService('tiktok');
-+        expect(allowed).toBe(true);
-+        expect(mocks.addSuccessToast).toHaveBeenCalledTimes(2);
-+    });
-+});
 diff --git a/client_v2/src/api/generated.ts b/client_v2/src/api/generated.ts
-index 4c75db31..6241246f 100644
+index 941e02f0..d9be2a51 100644
 --- a/client_v2/src/api/generated.ts
 +++ b/client_v2/src/api/generated.ts
 @@ -2,6 +2,7 @@ import type {
@@ -345,7 +285,7 @@ index 4c75db31..6241246f 100644
      BlockedServicesAll,
      BlockedServicesSchedule,
      CheckConfigRequest,
-@@ -50,7 +51,19 @@ import type {
+@@ -52,7 +53,19 @@ import type {
      SetProtectionRequest,
      SetRulesRequest,
      Stats,
@@ -365,7 +305,7 @@ index 4c75db31..6241246f 100644
      TlsConfig,
      TlsConfigBody,
      UpstreamsConfig,
-@@ -182,10 +195,15 @@ export const getBeginUpdateUrl = () => {
+@@ -184,10 +197,15 @@ export const getBeginUpdateUrl = () => {
  /**
   * @summary Begin auto-upgrade procedure
   */
@@ -382,7 +322,7 @@ index 4c75db31..6241246f 100644
      });
  };
  
-@@ -300,6 +318,180 @@ export const stats = async (params?: StatsParams, options?: RequestInit): Promis
+@@ -302,6 +320,180 @@ export const stats = async (params?: StatsParams, options?: RequestInit): Promis
      });
  };
  
@@ -563,21 +503,40 @@ index 4c75db31..6241246f 100644
  export const getStatsResetUrl = () => {
      return `control/stats_reset`;
  };
-diff --git a/client_v2/src/api/model/clientFindSubEntry.ts b/client_v2/src/api/model/clientFindSubEntry.ts
-index 4473c90b..38276e6c 100644
---- a/client_v2/src/api/model/clientFindSubEntry.ts
-+++ b/client_v2/src/api/model/clientFindSubEntry.ts
-@@ -13,8 +13,6 @@ export interface ClientFindSubEntry {
-     filtering_enabled?: boolean;
-     parental_enabled?: boolean;
-     safebrowsing_enabled?: boolean;
--    /** @deprecated */
--    safesearch_enabled?: boolean;
-     safe_search?: SafeSearchConfig;
-     use_global_blocked_services?: boolean;
-     blocked_services?: string[];
+@@ -735,6 +927,7 @@ export const getSafebrowsingEnableUrl = () => {
+ };
+ 
+ /**
++ * Deprecated: Use `PUT /control/safebrowsing` instead.
+  * @deprecated
+  * @summary Enable safebrowsing
+  */
+@@ -750,6 +943,7 @@ export const getSafebrowsingDisableUrl = () => {
+ };
+ 
+ /**
++ * Deprecated: Use `PUT /control/safebrowsing` instead.
+  * @deprecated
+  * @summary Disable safebrowsing
+  */
+@@ -798,6 +992,7 @@ export const getParentalEnableUrl = () => {
+ };
+ 
+ /**
++ * Deprecated: Use `PUT /control/parental` instead.
+  * @deprecated
+  * @summary Enable parental filtering
+  */
+@@ -813,6 +1008,7 @@ export const getParentalDisableUrl = () => {
+ };
+ 
+ /**
++ * Deprecated: Use `PUT /control/parental` instead.
+  * @deprecated
+  * @summary Disable parental filtering
+  */
 diff --git a/client_v2/src/api/model/index.ts b/client_v2/src/api/model/index.ts
-index 4ef91bf6..89e405a1 100644
+index 11ecf4c9..8f0a9d50 100644
 --- a/client_v2/src/api/model/index.ts
 +++ b/client_v2/src/api/model/index.ts
 @@ -4,6 +4,8 @@ export * from './accessSetRequest';
@@ -597,7 +556,7 @@ index 4ef91bf6..89e405a1 100644
  export * from './lang';
  export * from './login';
  export * from './mobileConfigDoHParams';
-@@ -98,8 +101,51 @@ export * from './serviceGroup';
+@@ -100,8 +103,51 @@ export * from './serviceGroup';
  export * from './setProtectionRequest';
  export * from './setRulesRequest';
  export * from './stats';
@@ -649,6 +608,15 @@ index 4ef91bf6..89e405a1 100644
  export * from './tlsConfig';
  export * from './tlsConfigBody';
  export * from './tlsConfigKeyType';
+diff --git a/client_v2/src/api/model/parentalConfig.ts b/client_v2/src/api/model/parentalConfig.ts
+index 8f6a9248..9c64b1df 100644
+--- a/client_v2/src/api/model/parentalConfig.ts
++++ b/client_v2/src/api/model/parentalConfig.ts
+@@ -1,3 +1,4 @@
+ export interface ParentalConfig {
++    /** Enables or disables parental control. */
+     enabled: boolean;
+ }
 diff --git a/client_v2/src/api/model/queryLogParams.ts b/client_v2/src/api/model/queryLogParams.ts
 index 85956102..331da236 100644
 --- a/client_v2/src/api/model/queryLogParams.ts
@@ -671,6 +639,15 @@ index 85956102..331da236 100644
       */
      limit?: number;
      /**
+diff --git a/client_v2/src/api/model/safeBrowsingConfig.ts b/client_v2/src/api/model/safeBrowsingConfig.ts
+index acd55c3a..f45c1400 100644
+--- a/client_v2/src/api/model/safeBrowsingConfig.ts
++++ b/client_v2/src/api/model/safeBrowsingConfig.ts
+@@ -1,3 +1,4 @@
+ export interface SafeBrowsingConfig {
++    /** Enables or disables safe browsing. */
+     enabled: boolean;
+ }
 diff --git a/client_v2/src/api/model/versionInfo.ts b/client_v2/src/api/model/versionInfo.ts
 index c03f484d..e9f88331 100644
 --- a/client_v2/src/api/model/versionInfo.ts
@@ -1184,10 +1161,10 @@ index da5da959..f790f7be 100644
      </svg>
  );
 diff --git a/client_v2/src/common/ui/Menu/Menu.tsx b/client_v2/src/common/ui/Menu/Menu.tsx
-index 3ed5cd8e..1f063cd7 100644
+index 1418d294..4051b51c 100644
 --- a/client_v2/src/common/ui/Menu/Menu.tsx
 +++ b/client_v2/src/common/ui/Menu/Menu.tsx
-@@ -60,6 +60,28 @@ export const Menu = (props: Props) => {
+@@ -62,6 +62,28 @@ export const Menu = (props: Props) => {
                          </span>
                      </Link>
                  </div>
@@ -1217,10 +1194,10 @@ index 3ed5cd8e..1f063cd7 100644
                      title={intl.getMessage('settings')}
                      icon="settings"
 diff --git a/client_v2/src/components/App/index.tsx b/client_v2/src/components/App/index.tsx
-index 7de3b8c3..f54081dc 100644
+index 049c1916..3c2933d6 100644
 --- a/client_v2/src/components/App/index.tsx
 +++ b/client_v2/src/components/App/index.tsx
-@@ -49,6 +49,7 @@ import {
+@@ -50,6 +50,7 @@ import {
      TopUpstreamsPage,
      UpstreamAvgTimePage,
  } from '../Stats';
@@ -1228,7 +1205,7 @@ index 7de3b8c3..f54081dc 100644
  
  const SetupGuideRoute = () => <SetupGuide />;
  const BlockedServicesRoute = () => <BlockedServices />;
-@@ -186,6 +187,9 @@ const App = () => {
+@@ -205,6 +206,9 @@ const App = () => {
              <Route path={Paths.TopBlockedDomains} component={TopBlockedDomainsPage} />
              <Route path={Paths.TopUpstreams} component={TopUpstreamsPage} />
              <Route path={Paths.UpstreamAvgTime} component={UpstreamAvgTimePage} />
@@ -1275,7 +1252,7 @@ index a24de97e..16fd7994 100644
  
  export const LocalStorageHelper = {
 diff --git a/client_v2/src/stores/dashboard.ts b/client_v2/src/stores/dashboard.ts
-index 20f87fe9..e31d46e0 100644
+index 1a99d1da..bfaaa8a4 100644
 --- a/client_v2/src/stores/dashboard.ts
 +++ b/client_v2/src/stores/dashboard.ts
 @@ -15,6 +15,8 @@ import {
@@ -1287,7 +1264,7 @@ index 20f87fe9..e31d46e0 100644
  import type { Clients } from 'panel/api/model/clients';
  import type { ProfileInfo } from 'panel/api/model/profileInfo';
  import type { Lang } from 'panel/api/model/lang';
-@@ -54,6 +56,8 @@ type DashboardState = {
+@@ -56,6 +58,8 @@ type DashboardState = {
      announcementUrl: string;
      newVersion: string;
      canAutoUpdate: boolean;
@@ -1296,7 +1273,7 @@ index 20f87fe9..e31d46e0 100644
      language: string;
      isUpdateAvailable: boolean;
  };
-@@ -85,6 +89,8 @@ const initialState: DashboardState = {
+@@ -88,6 +92,8 @@ const initialState: DashboardState = {
      announcementUrl: '',
      newVersion: '',
      canAutoUpdate: false,
@@ -1305,7 +1282,7 @@ index 20f87fe9..e31d46e0 100644
      language: '',
      isUpdateAvailable: false,
  };
-@@ -313,17 +319,31 @@ export const getTimerStatus = async () => {
+@@ -314,17 +320,31 @@ export const getTimerStatus = async () => {
      stopTimerStatus = checkStatus(handleRequestSuccess, handleTimerError);
  };
  
@@ -1341,7 +1318,7 @@ index 20f87fe9..e31d46e0 100644
                  isUpdateAvailable: true,
                  processingVersion: false,
                  checkUpdateFlag: !data.disabled,
-@@ -331,13 +351,16 @@ export const getVersion = async (recheck = false) => {
+@@ -332,13 +352,16 @@ export const getVersion = async (recheck = false) => {
              });
          } else {
              setState({
@@ -1359,7 +1336,7 @@ index 20f87fe9..e31d46e0 100644
                  addSuccessToast(intl.getMessage('updates_checked'));
              } else {
                  addSuccessToast(intl.getMessage('updates_version_equal'));
-@@ -351,8 +374,8 @@ export const getVersion = async (recheck = false) => {
+@@ -352,8 +375,8 @@ export const getVersion = async (recheck = false) => {
      }
  };
  
@@ -1370,7 +1347,7 @@ index 20f87fe9..e31d46e0 100644
      const handleRequestError = () => {
          addNoticeToast(getUpdateFailedMessage());
          setState('processingUpdate', false);
-@@ -365,7 +388,11 @@ export const getUpdate = async () => {
+@@ -366,7 +389,11 @@ export const getUpdate = async () => {
          }
      };
      try {
@@ -1384,10 +1361,10 @@ index 20f87fe9..e31d46e0 100644
          stopUpdateStatus = checkStatus(handleRequestSuccess, handleRequestError);
      } catch {
 diff --git a/client_v2/src/stores/services.ts b/client_v2/src/stores/services.ts
-index 2e0d093b..a83bd795 100644
+index a7990a04..b1ba63d2 100644
 --- a/client_v2/src/stores/services.ts
 +++ b/client_v2/src/stores/services.ts
-@@ -110,4 +110,34 @@ export const allowBlockedService = async (serviceId: string): Promise<boolean> =
+@@ -181,4 +181,43 @@ export const allowBlockedService = async (serviceId: string): Promise<boolean> =
      return true;
  };
  
@@ -1401,20 +1378,29 @@ index 2e0d093b..a83bd795 100644
 +    if (currentIds.includes(serviceId)) return true;
 +    const serviceName =
 +        state.allServices.find((s) => s.id === serviceId)?.name || serviceId;
-+    const didUpdate = await updateBlockedServices({
-+        ids: [...currentIds, serviceId],
-+        schedule: list?.schedule,
-+    });
++    const didUpdate = await updateBlockedServices(
++        (current) => {
++            const ids = current.ids || [];
++            return {
++                ...current,
++                ids: ids.includes(serviceId) ? ids : [...ids, serviceId],
++            };
++        },
++        serviceId,
++    );
 +    if (!didUpdate) return false;
 +    addSuccessToast(
 +        createUndoToast(
 +            intl.getMessage('obs_service_blocked', { value: serviceName }),
 +            intl.getMessage('notify_undo'),
 +            async () => {
-+                await updateBlockedServices({
-+                    ids: currentIds,
-+                    schedule: list?.schedule,
-+                });
++                await updateBlockedServices(
++                    (current) => ({
++                        ...current,
++                        ids: (current.ids || []).filter((id: string) => id !== serviceId),
++                    }),
++                    serviceId,
++                );
 +            },
 +        ),
 +    );
@@ -2679,7 +2665,7 @@ index a8d7a3d6..3a8682a4 100644
  		if s.IsCached || s.Error != nil {
  			continue
 diff --git a/openapi/openapi.yaml b/openapi/openapi.yaml
-index 96ec08ec..498852cb 100644
+index 6c477bfc..f8c726e3 100644
 --- a/openapi/openapi.yaml
 +++ b/openapi/openapi.yaml
 @@ -183,6 +183,12 @@
@@ -3142,7 +3128,7 @@ index 96ec08ec..498852cb 100644
    '/stats_reset':
      'post':
        'tags':
-@@ -1637,6 +2073,17 @@
+@@ -1699,6 +2135,17 @@
              'type': 'string'
            'type': 'array'
        'type': 'object'
@@ -3160,7 +3146,7 @@ index 96ec08ec..498852cb 100644
      'GetVersionRequest':
        'type': 'object'
        'description': '/version.json request data'
-@@ -1646,6 +2093,50 @@
+@@ -1708,6 +2155,50 @@
              If false, server will check for a new version data only once in
              several hours.
            'type': 'boolean'
@@ -3211,7 +3197,7 @@ index 96ec08ec..498852cb 100644
      'VersionInfo':
        'type': 'object'
        'description': >
-@@ -1669,6 +2160,8 @@
+@@ -1731,6 +2222,8 @@
              https://github.com/AdguardTeam/AdGuardHome/releases/tag/v0.9
          'can_autoupdate':
            'type': 'boolean'
@@ -3220,7 +3206,7 @@ index 96ec08ec..498852cb 100644
      'Stats':
        'type': 'object'
        'description': 'Server statistics data'
-@@ -1782,6 +2275,455 @@
+@@ -1844,6 +2337,455 @@
              statistics.
      'PutStatsConfigUpdateRequest':
        '$ref': '#/components/schemas/GetStatsConfigResponse'

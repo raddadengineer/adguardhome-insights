@@ -1,0 +1,212 @@
+name: Sync Upstream AdGuard Home
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      upstream_version:
+        description: Target upstream AdGuard Home tag (or "latest")
+        required: false
+        default: latest
+        type: string
+      dry_run:
+        description: Verify compatibility without committing, tagging, or releasing
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  packages: write
+  issues: write
+
+concurrency:
+  group: sync-upstream-adguardhome
+  cancel-in-progress: false
+
+jobs:
+  check_and_sync:
+    name: Check & Verify Upstream AdGuard Home
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      released_tag: ${{ steps.publish_git.outputs.released_tag }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Check upstream release against UPSTREAM_REF
+        id: check
+        run: |
+          upstream_repo="$(sed -n 's/^UPSTREAM_REPO=//p' UPSTREAM_REF | head -n 1)"
+          cur_commit="$(sed -n 's/^UPSTREAM_COMMIT=//p' UPSTREAM_REF | head -n 1)"
+          cur_ver="$(sed -n 's/^UPSTREAM_VERSION=//p' UPSTREAM_REF | head -n 1)"
+
+          req_ver="${{ inputs.upstream_version }}"
+          if [ -z "$req_ver" ] || [ "$req_ver" = "latest" ]; then
+            ver_json="$(curl -fsSL https://static.adtidy.org/adguardhome/release/version.json)"
+            want_ver="$(printf '%s' "$ver_json" | tr '\r\n' '  ' | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+          else
+            want_ver="$req_ver"
+          fi
+
+          [ -n "$want_ver" ] || { echo "failed to determine upstream version" 1>&2; exit 1; }
+          refs_out="$(git ls-remote --tags "$upstream_repo" "refs/tags/${want_ver}^{}" "refs/tags/${want_ver}")"
+          want_commit="$(printf '%s\n' "$refs_out" | awk '$2 ~ /\^\{\}$/ { print $1; exit }')"
+          if [ -z "$want_commit" ]; then
+            want_commit="$(printf '%s\n' "$refs_out" | awk 'NF >= 1 { print $1; exit }')"
+          fi
+          [ -n "$want_commit" ] || { echo "failed to resolve tag $want_ver in $upstream_repo" 1>&2; exit 1; }
+
+          {
+            echo "upstream_repo=${upstream_repo}"
+            echo "cur_ver=${cur_ver}"
+            echo "want_ver=${want_ver}"
+            echo "want_commit=${want_commit}"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$want_commit" = "$cur_commit" ]; then
+            echo "Already synced with ${want_ver} (${want_commit})"
+            echo "needs_sync=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New upstream release detected: ${cur_ver} (${cur_commit}) -> ${want_ver} (${want_commit})"
+            echo "needs_sync=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare overlay against target upstream version
+        if: steps.check.outputs.needs_sync == 'true'
+        run: |
+          sh ./scripts/prepare-src.sh \
+            --clean \
+            --out .work/AdGuardHome \
+            --upstream-ref "${{ steps.check.outputs.want_ver }}" \
+            --write-resolved .work/resolved.env
+
+      - name: Set up Node.js
+        if: steps.check.outputs.needs_sync == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: .work/AdGuardHome/client_v2/package-lock.json
+
+      - name: Set up Go
+        if: steps.check.outputs.needs_sync == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: .work/AdGuardHome/go.mod
+          cache: true
+          cache-dependency-path: .work/AdGuardHome/go.sum
+
+      - name: Run Go tests and vet against target upstream
+        if: steps.check.outputs.needs_sync == 'true'
+        working-directory: .work/AdGuardHome
+        run: |
+          go test -race -count=1 ./internal/filtering/... ./internal/querylog/... ./internal/stats/... ./internal/dnsforward/... ./internal/home/... ./internal/updater/...
+          go vet ./...
+
+      - name: Run client_v2 checks and production build against target upstream
+        if: steps.check.outputs.needs_sync == 'true'
+        working-directory: .work/AdGuardHome/client_v2
+        run: |
+          npm ci --quiet --no-progress
+          if [ -f ../.insights-api-needs-regen ]; then
+            npm run api:generate
+          fi
+          npm run check
+          npm run translations:check
+          npm run build-prod
+
+      - name: Run overlay installer E2E test against target upstream
+        if: steps.check.outputs.needs_sync == 'true'
+        run: sh ./scripts/test-insights-installer.sh --work-dir .work/AdGuardHome
+
+      - name: Sync overlay, commit UPSTREAM_REF bump, and push release tag
+        id: publish_git
+        if: steps.check.outputs.needs_sync == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+        run: |
+          want_ver="${{ steps.check.outputs.want_ver }}"
+          want_commit="${{ steps.check.outputs.want_commit }}"
+          upstream_repo="${{ steps.check.outputs.upstream_repo }}"
+
+          work_dir=".work/AdGuardHome"
+          rm -rf "${work_dir}/dist" "${work_dir}/build" "${work_dir}/client_v2/node_modules" \
+            "${work_dir}/client_v2/dist" "${work_dir}/client_v2/build" "${work_dir}/client_v2/build2" \
+            "${work_dir}/.insights-upstream-version" "${work_dir}/.insights-api-needs-regen"
+
+          rm -rf overlay/client_v2 overlay/internal
+          git -C "$work_dir" status --porcelain --untracked-files=all -- client_v2 internal \
+            | awk '$1 == "??" { print substr($0, 4) }' \
+            | while IFS= read -r f; do
+                mkdir -p "overlay/$(dirname "$f")"
+                cp "${work_dir}/${f}" "overlay/${f}"
+              done
+
+          git -C "$work_dir" diff --binary HEAD -- client_v2 internal openapi > patches/upstream.patch
+
+          cat > UPSTREAM_REF <<EOF
+          UPSTREAM_REPO=${upstream_repo}
+          UPSTREAM_COMMIT=${want_commit}
+          UPSTREAM_VERSION=${want_ver}
+          EOF
+
+          # Verify clean 0-diff round-trip with the updated overlay + patch.
+          sh ./scripts/prepare-src.sh --clean --out .work/parity-check --upstream-dir "$work_dir"
+          diff -rq -x filters -x .git -x .insights-upstream-version -x .insights-api-needs-regen \
+            "${work_dir}/internal" ".work/parity-check/internal"
+          diff -rq -x node_modules -x dist -x build -x build2 \
+            "${work_dir}/client_v2" ".work/parity-check/client_v2"
+          diff -rq "${work_dir}/openapi" ".work/parity-check/openapi"
+          rm -rf .work/parity-check
+
+          latest_tag="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
+          if [ -z "$latest_tag" ]; then
+            next_tag="v0.1.0"
+          else
+            ver_core="${latest_tag#v}"
+            major="$(printf '%s' "$ver_core" | cut -d. -f1)"
+            minor="$(printf '%s' "$ver_core" | cut -d. -f2)"
+            patch="$(printf '%s' "$ver_core" | cut -d. -f3)"
+            next_tag="v${major}.${minor}.$((patch + 1))"
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add UPSTREAM_REF overlay patches/upstream.patch
+          git commit -m "chore(upstream): sync AdGuard Home ${want_ver} (${next_tag})"
+          git tag -a "$next_tag" -m "Release ${next_tag} (AdGuard Home ${want_ver})"
+          git push origin main
+          git push origin "$next_tag"
+
+          echo "released_tag=${next_tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Report sync conflict issue on failure
+        if: failure() && steps.check.outputs.needs_sync == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          want_ver="${{ steps.check.outputs.want_ver }}"
+          want_commit="${{ steps.check.outputs.want_commit }}"
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          title="Upstream sync failed for AdGuard Home ${want_ver}"
+          existing="$(gh issue list --repo "${{ github.repository }}" --state open --search "$title in:title" --json number -q '.[0].number // empty')"
+          body="Automated sync onto upstream AdGuard Home **${want_ver}** (\`${want_commit}\`) failed verification or patch application.\n\nWorkflow run: ${run_url}\n\nTo sync manually, run:\n\`\`\`sh\n./scripts/prepare-src.sh --clean --upstream-ref ${want_ver}\n\`\`\`"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "${{ github.repository }}" --body "$(printf '%b' "$body")"
+          else
+            gh issue create --repo "${{ github.repository }}" --title "$title" --body "$(printf '%b' "$body")"
+          fi
+
+  publish_release:
+    name: Build & Publish Synced Release
+    needs: check_and_sync
+    if: needs.check_and_sync.outputs.released_tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.check_and_sync.outputs.released_tag }}
+    secrets: inherit

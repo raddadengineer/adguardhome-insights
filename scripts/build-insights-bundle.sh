@@ -20,6 +20,9 @@ Options:
                                Default: .work/AdGuardHome
   --upstream-dir <dir>         Optional local AdGuardHome git clone passed to
                                prepare-src.sh.
+  --upstream-ref <ref|latest>  Override UPSTREAM_COMMIT/UPSTREAM_VERSION passed to
+                               prepare-src.sh (tag, commit SHA, or "latest").
+  --upstream-version-url <u>   Override upstream version.json URL for --upstream-ref latest.
   --version <ver>              Version string stamped via ldflags.
                                Defaults to v0.1.0+insights.<sha>.
   --channel <ch>               Build channel: development, edge, beta, release,
@@ -37,6 +40,8 @@ targets='linux/amd64 linux/arm64 linux/armv7'
 out_dir='dist/insights'
 work_dir='.work/AdGuardHome'
 upstream_dir=''
+upstream_ref=''
+upstream_ver_url=''
 version=''
 channel='development'
 rel_tag=''
@@ -64,6 +69,16 @@ while [ "$#" -gt 0 ]; do
 	--upstream-dir)
 		[ "$#" -ge 2 ] || { echo 'error: --upstream-dir requires an argument' 1>&2; exit 2; }
 		upstream_dir="$2"
+		shift 2
+		;;
+	--upstream-ref)
+		[ "$#" -ge 2 ] || { echo 'error: --upstream-ref requires an argument' 1>&2; exit 2; }
+		upstream_ref="$2"
+		shift 2
+		;;
+	--upstream-version-url)
+		[ "$#" -ge 2 ] || { echo 'error: --upstream-version-url requires an argument' 1>&2; exit 2; }
+		upstream_ver_url="$2"
 		shift 2
 		;;
 	--version)
@@ -138,11 +153,17 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 if [ "$skip_prepare" -eq '0' ] || [ ! -f "${work_dir}/go.mod" ]; then
+	set -- --clean --out "$work_dir"
 	if [ -n "$upstream_dir" ]; then
-		sh "${repo_root}/scripts/prepare-src.sh" --clean --out "$work_dir" --upstream-dir "$upstream_dir"
-	else
-		sh "${repo_root}/scripts/prepare-src.sh" --clean --out "$work_dir"
+		set -- "$@" --upstream-dir "$upstream_dir"
 	fi
+	if [ -n "$upstream_ref" ]; then
+		set -- "$@" --upstream-ref "$upstream_ref"
+	fi
+	if [ -n "$upstream_ver_url" ]; then
+		set -- "$@" --upstream-version-url "$upstream_ver_url"
+	fi
+	sh "${repo_root}/scripts/prepare-src.sh" "$@"
 fi
 
 work_abs="$(cd "$work_dir" && pwd -P)"
@@ -153,6 +174,10 @@ if [ "$skip_frontend" -eq '0' ]; then
 	if [ ! -d "${work_abs}/client_v2/node_modules" ]; then
 		echo 'installing client_v2 dependencies...'
 		npm --prefix "${work_abs}/client_v2" ci --quiet --no-progress
+	fi
+	if [ -f "${work_abs}/.insights-api-needs-regen" ]; then
+		echo 'regenerating OpenAPI TypeScript client...'
+		npm --prefix "${work_abs}/client_v2" run api:generate
 	fi
 	echo 'building frontend bundle (client_v2)...'
 	npm --prefix "${work_abs}/client_v2" run build-prod
@@ -167,7 +192,10 @@ commit_sha="$(git -C "$repo_root" rev-parse --short HEAD 2>/dev/null || git -C "
 built_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
 upstream_ver=''
-if [ -f "${repo_root}/UPSTREAM_REF" ]; then
+if [ -f "${work_abs}/.insights-upstream-version" ]; then
+	upstream_ver="$(head -n 1 "${work_abs}/.insights-upstream-version" | tr -d '\r\n')"
+fi
+if [ -z "$upstream_ver" ] && [ -f "${repo_root}/UPSTREAM_REF" ]; then
 	upstream_ver="$(sed -n 's/^UPSTREAM_VERSION=//p' "${repo_root}/UPSTREAM_REF" | head -n 1)"
 fi
 if [ -z "$upstream_ver" ]; then
