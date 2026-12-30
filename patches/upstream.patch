@@ -1,5 +1,5 @@
 diff --git a/client_v2/AGENTS.md b/client_v2/AGENTS.md
-index 80480240..623bfc5c 100644
+index 8048024..623bfc5 100644
 --- a/client_v2/AGENTS.md
 +++ b/client_v2/AGENTS.md
 @@ -99,8 +99,9 @@ client_v2/
@@ -14,10 +14,10 @@ index 80480240..623bfc5c 100644
  │   ├── lib/                       # Theme aggregation, misc utils
  │   ├── store/types.ts             # Legacy type re-exports (post-Redux)
 diff --git a/client_v2/src/__locales/en.json b/client_v2/src/__locales/en.json
-index 75c41972..5183195d 100644
+index ded8564..2cfaa69 100644
 --- a/client_v2/src/__locales/en.json
 +++ b/client_v2/src/__locales/en.json
-@@ -497,6 +497,198 @@
+@@ -493,6 +493,198 @@
    "nothing_found": "Nothing found",
    "notify_undo": "Undo",
    "notify_updated": "Updated",
@@ -217,7 +217,7 @@ index 75c41972..5183195d 100644
    "out_of_range_error": "The address must not be within the DHCP range %start%–%end%",
    "parental_control": "Parental Control",
 diff --git a/client_v2/src/__tests__/app-routing.test.tsx b/client_v2/src/__tests__/app-routing.test.tsx
-index d12bc647..25f618c6 100644
+index d12bc64..25f618c 100644
 --- a/client_v2/src/__tests__/app-routing.test.tsx
 +++ b/client_v2/src/__tests__/app-routing.test.tsx
 @@ -61,6 +61,11 @@ vi.mock('panel/components/Stats', () => ({
@@ -243,7 +243,7 @@ index d12bc647..25f618c6 100644
          window.location.hash = hash;
          render(() => <App />);
 diff --git a/client_v2/src/__tests__/common/ui/Banners.test.tsx b/client_v2/src/__tests__/common/ui/Banners.test.tsx
-index 477f36c1..24fca9b0 100644
+index 477f36c..24fca9b 100644
 --- a/client_v2/src/__tests__/common/ui/Banners.test.tsx
 +++ b/client_v2/src/__tests__/common/ui/Banners.test.tsx
 @@ -5,6 +5,8 @@ import { HashRouter, Route } from '@solidjs/router';
@@ -274,7 +274,7 @@ index 477f36c1..24fca9b0 100644
  
  vi.mock('panel/stores/encryption', () => ({
 diff --git a/client_v2/src/api/generated.ts b/client_v2/src/api/generated.ts
-index 941e02f0..d9be2a51 100644
+index 38a9043..d9be2a5 100644
 --- a/client_v2/src/api/generated.ts
 +++ b/client_v2/src/api/generated.ts
 @@ -2,6 +2,7 @@ import type {
@@ -503,40 +503,8 @@ index 941e02f0..d9be2a51 100644
  export const getStatsResetUrl = () => {
      return `control/stats_reset`;
  };
-@@ -735,6 +927,7 @@ export const getSafebrowsingEnableUrl = () => {
- };
- 
- /**
-+ * Deprecated: Use `PUT /control/safebrowsing` instead.
-  * @deprecated
-  * @summary Enable safebrowsing
-  */
-@@ -750,6 +943,7 @@ export const getSafebrowsingDisableUrl = () => {
- };
- 
- /**
-+ * Deprecated: Use `PUT /control/safebrowsing` instead.
-  * @deprecated
-  * @summary Disable safebrowsing
-  */
-@@ -798,6 +992,7 @@ export const getParentalEnableUrl = () => {
- };
- 
- /**
-+ * Deprecated: Use `PUT /control/parental` instead.
-  * @deprecated
-  * @summary Enable parental filtering
-  */
-@@ -813,6 +1008,7 @@ export const getParentalDisableUrl = () => {
- };
- 
- /**
-+ * Deprecated: Use `PUT /control/parental` instead.
-  * @deprecated
-  * @summary Disable parental filtering
-  */
 diff --git a/client_v2/src/api/model/index.ts b/client_v2/src/api/model/index.ts
-index 11ecf4c9..8f0a9d50 100644
+index 11ecf4c..8f0a9d5 100644
 --- a/client_v2/src/api/model/index.ts
 +++ b/client_v2/src/api/model/index.ts
 @@ -4,6 +4,8 @@ export * from './accessSetRequest';
@@ -608,48 +576,8 @@ index 11ecf4c9..8f0a9d50 100644
  export * from './tlsConfig';
  export * from './tlsConfigBody';
  export * from './tlsConfigKeyType';
-diff --git a/client_v2/src/api/model/parentalConfig.ts b/client_v2/src/api/model/parentalConfig.ts
-index 8f6a9248..9c64b1df 100644
---- a/client_v2/src/api/model/parentalConfig.ts
-+++ b/client_v2/src/api/model/parentalConfig.ts
-@@ -1,3 +1,4 @@
- export interface ParentalConfig {
-+    /** Enables or disables parental control. */
-     enabled: boolean;
- }
-diff --git a/client_v2/src/api/model/queryLogParams.ts b/client_v2/src/api/model/queryLogParams.ts
-index 85956102..331da236 100644
---- a/client_v2/src/api/model/queryLogParams.ts
-+++ b/client_v2/src/api/model/queryLogParams.ts
-@@ -6,11 +6,15 @@ export type QueryLogParams = {
-      */
-     older_than?: string;
-     /**
--     * Specify the ranking number of the first item on the page.  Even though it is possible to use "offset" and "older_than", we recommend choosing one of them and sticking to it.
-+     * Specify the ranking number of the first item on the page.  Even though it is possible to use "offset" and "older_than", we recommend choosing one of them and sticking to it.  The sum of offset and limit should not exceed 2147483647.  If the given offset is invalid, the default value will be used instead.
-+     * @minimum 0
-+     * @maximum 2147483647
-      */
-     offset?: number;
-     /**
--     * Limit the number of records to be returned
-+     * Limit the number of records to be returned.  The sum of offset and limit should not exceed 2147483647.  If the given limit is invalid, the default value will be used instead.
-+     * @minimum 0
-+     * @maximum 2147483647
-      */
-     limit?: number;
-     /**
-diff --git a/client_v2/src/api/model/safeBrowsingConfig.ts b/client_v2/src/api/model/safeBrowsingConfig.ts
-index acd55c3a..f45c1400 100644
---- a/client_v2/src/api/model/safeBrowsingConfig.ts
-+++ b/client_v2/src/api/model/safeBrowsingConfig.ts
-@@ -1,3 +1,4 @@
- export interface SafeBrowsingConfig {
-+    /** Enables or disables safe browsing. */
-     enabled: boolean;
- }
 diff --git a/client_v2/src/api/model/versionInfo.ts b/client_v2/src/api/model/versionInfo.ts
-index c03f484d..e9f88331 100644
+index c03f484..e9f8833 100644
 --- a/client_v2/src/api/model/versionInfo.ts
 +++ b/client_v2/src/api/model/versionInfo.ts
 @@ -1,3 +1,5 @@
@@ -665,7 +593,7 @@ index c03f484d..e9f88331 100644
 +    insights_update?: InsightsUpdateInfo;
  }
 diff --git a/client_v2/src/common/styles/colors/dark.css b/client_v2/src/common/styles/colors/dark.css
-index c88799d1..5d5bc0f5 100644
+index c88799d..5d5bc0f 100644
 --- a/client_v2/src/common/styles/colors/dark.css
 +++ b/client_v2/src/common/styles/colors/dark.css
 @@ -153,4 +153,18 @@
@@ -688,7 +616,7 @@ index c88799d1..5d5bc0f5 100644
 +    --obs-hot-ring: var(--orange-50);
  }
 diff --git a/client_v2/src/common/styles/colors/light.css b/client_v2/src/common/styles/colors/light.css
-index 73cb2bc6..d0df269a 100644
+index 73cb2bc..d0df269 100644
 --- a/client_v2/src/common/styles/colors/light.css
 +++ b/client_v2/src/common/styles/colors/light.css
 @@ -148,4 +148,18 @@
@@ -711,7 +639,7 @@ index 73cb2bc6..d0df269a 100644
 +    --obs-hot-ring: var(--orange-50);
  }
 diff --git a/client_v2/src/common/ui/Banners/Banners.module.pcss b/client_v2/src/common/ui/Banners/Banners.module.pcss
-index 98a88539..6db16149 100644
+index 98a8853..6db1614 100644
 --- a/client_v2/src/common/ui/Banners/Banners.module.pcss
 +++ b/client_v2/src/common/ui/Banners/Banners.module.pcss
 @@ -3,6 +3,16 @@
@@ -732,7 +660,7 @@ index 98a88539..6db16149 100644
      font-size: 14px;
      white-space: nowrap;
 diff --git a/client_v2/src/common/ui/Banners/Banners.tsx b/client_v2/src/common/ui/Banners/Banners.tsx
-index 12b49827..c5a55ba4 100644
+index 12b4982..c5a55ba 100644
 --- a/client_v2/src/common/ui/Banners/Banners.tsx
 +++ b/client_v2/src/common/ui/Banners/Banners.tsx
 @@ -8,8 +8,9 @@ import { RoutePath, TLS_WIZARD_QUERY_KEY, linkPathBuilder } from 'panel/componen
@@ -1072,96 +1000,25 @@ index 12b49827..c5a55ba4 100644
      );
  };
 diff --git a/client_v2/src/common/ui/Icons/Icons.tsx b/client_v2/src/common/ui/Icons/Icons.tsx
-index da5da959..f790f7be 100644
---- a/client_v2/src/common/ui/Icons/Icons.tsx
-+++ b/client_v2/src/common/ui/Icons/Icons.tsx
-@@ -58,6 +58,10 @@ export const ICONS = {
-     user: 'user',
-     recent: 'recent',
-     download: 'download',
-+    insights: 'insights',
-+    flow: 'flow',
-+    traffic_map: 'traffic_map',
-+    heatmap: 'heatmap',
- } as const;
- 
- export type IconType = keyof typeof ICONS;
-@@ -1138,5 +1142,73 @@ export const Icons = () => (
-                 stroke-linejoin="round"
-             />
-         </symbol>
-+
-+        <symbol id="insights" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-+            <path
-+                d="M3 12H7L10 5L14 19L17 12H21"
-+                stroke="currentColor"
-+                stroke-width="1.5"
-+                stroke-linecap="round"
-+                stroke-linejoin="round"
-+            />
-+        </symbol>
-+
-+        <symbol id="flow" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-+            <path
-+                d="M4 6H8C11 6 12 12 16 12H20M4 18H8C11 18 12 12 16 12M4 12H8C11 12 12 7 16 7H20M16 17H20C16 17 12 12 8 12"
-+                stroke="currentColor"
-+                stroke-width="1.5"
-+                stroke-linecap="round"
-+                stroke-linejoin="round"
-+            />
-+            <circle cx="4" cy="6" r="1.5" fill="currentColor" />
-+            <circle cx="4" cy="12" r="1.5" fill="currentColor" />
-+            <circle cx="4" cy="18" r="1.5" fill="currentColor" />
-+            <circle cx="20" cy="7" r="1.5" fill="currentColor" />
-+            <circle cx="20" cy="12" r="1.5" fill="currentColor" />
-+            <circle cx="20" cy="17" r="1.5" fill="currentColor" />
-+        </symbol>
-+
-+        <symbol id="traffic_map" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-+            <rect
-+                x="3"
-+                y="4"
-+                width="10"
-+                height="9"
-+                rx="1.5"
-+                stroke="currentColor"
-+                stroke-width="1.5"
-+            />
-+            <rect
-+                x="15"
-+                y="4"
-+                width="6"
-+                height="16"
-+                rx="1.5"
-+                stroke="currentColor"
-+                stroke-width="1.5"
-+            />
-+            <rect
-+                x="3"
-+                y="15"
-+                width="10"
-+                height="5"
-+                rx="1.5"
-+                stroke="currentColor"
-+                stroke-width="1.5"
-+            />
-+        </symbol>
-+
-+        <symbol id="heatmap" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-+            <rect x="4" y="4" width="4" height="4" rx="0.8" fill="currentColor" />
-+            <rect x="10" y="4" width="4" height="4" rx="0.8" fill="currentColor" opacity="0.45" />
-+            <rect x="16" y="4" width="4" height="4" rx="0.8" fill="currentColor" />
-+            <rect x="4" y="10" width="4" height="4" rx="0.8" fill="currentColor" opacity="0.45" />
-+            <rect x="10" y="10" width="4" height="4" rx="0.8" fill="currentColor" />
-+            <rect x="16" y="10" width="4" height="4" rx="0.8" fill="currentColor" opacity="0.25" />
-+            <rect x="4" y="16" width="4" height="4" rx="0.8" fill="currentColor" opacity="0.25" />
-+            <rect x="10" y="16" width="4" height="4" rx="0.8" fill="currentColor" opacity="0.65" />
-+            <rect x="16" y="16" width="4" height="4" rx="0.8" fill="currentColor" />
-+        </symbol>
-     </svg>
- );
+index da5da959fd1a61b1378d6b7fd45b3895c3a184ea..f790f7be483f1ee0fe7f7a3043eaa17f457a7c8e 100644
+GIT binary patch
+delta 1344
+zcmb7?K`$gh6vq=Znh>+SD+E#cVzXpawb9cy#uAs=WSk_f(#DML#4c$qIPnoA@8F25
+z6LHu$(Q%OY6f1G!;^w-qs;imNJG4$G^{W2$e)ayZYX5Kj!&Cjqm0}b8+~4c&vg5CR
+zCxcNqINZXO^2+KauJS>y_?}%ZyTyfH_8JNmGpRcz+YdDvon0zF?|~kFX^z-n|8d}Q
+zL+K{W$Y%?TlCc8I5H?<5S-xa2NX?$Y<7j^aKUi$v-BA{anYU&bBPMPVKM(Q-oyA-$
+zl$ceialw#+$UwYFvOEPx#)BCV$RrDn=sD1vMj&@eDx;I)c1|~S;^lOf9@F7S{S1de
+z?<c7+qqbzlC4+{*Y)sN3=|995?Nwf&4z*UaAG<Wy<&}!QxHo=x(YKY;A-L9h&`U;-
+zshjSS??901goBf2sGHa7ye+sb^}*iPAJDINbk|}s2nMviH=uZI>Rv;v%EwpOH%o0m
+zs=zDN)!~7an2XkLP4ba(_i0`!LAQ84qAVh^#oQ_J2QESnchIyYZgYx^OjdPdB4RMS
+ztb~v@vbts$T_3m8bO!7@ZRDAPk0&9eb}6A9UeLRK;-%2%QbI$CFw?c$5*kWGsVc^(
+g>Wj35u#Z_1l$fOtV@zJm3r2cMf`LHo1og4~A9{Uxs{jB1
+
+delta 18
+acmaF;oq75L<_(8gH><O`y_$UYHy;383<+TX
+
 diff --git a/client_v2/src/common/ui/Menu/Menu.tsx b/client_v2/src/common/ui/Menu/Menu.tsx
-index 1418d294..4051b51c 100644
+index 1418d29..4051b51 100644
 --- a/client_v2/src/common/ui/Menu/Menu.tsx
 +++ b/client_v2/src/common/ui/Menu/Menu.tsx
 @@ -62,6 +62,28 @@ export const Menu = (props: Props) => {
@@ -1194,7 +1051,7 @@ index 1418d294..4051b51c 100644
                      title={intl.getMessage('settings')}
                      icon="settings"
 diff --git a/client_v2/src/components/App/index.tsx b/client_v2/src/components/App/index.tsx
-index 049c1916..3c2933d6 100644
+index 049c191..3c2933d 100644
 --- a/client_v2/src/components/App/index.tsx
 +++ b/client_v2/src/components/App/index.tsx
 @@ -50,6 +50,7 @@ import {
@@ -1216,7 +1073,7 @@ index 049c1916..3c2933d6 100644
              <Route path={Paths.Encryption} component={Encryption} />
              <Route path={Paths.Dns} component={DnsSettings} />
 diff --git a/client_v2/src/components/Routes/Paths.ts b/client_v2/src/components/Routes/Paths.ts
-index 758c1105..579fba0a 100644
+index 758c110..579fba0 100644
 --- a/client_v2/src/components/Routes/Paths.ts
 +++ b/client_v2/src/components/Routes/Paths.ts
 @@ -34,6 +34,9 @@ export const RoutePath = {
@@ -1240,7 +1097,7 @@ index 758c1105..579fba0a 100644
  
  export type LinkParams = Partial<Record<string, string | number>>;
 diff --git a/client_v2/src/helpers/localStorageHelper.ts b/client_v2/src/helpers/localStorageHelper.ts
-index a24de97e..16fd7994 100644
+index a24de97..16fd799 100644
 --- a/client_v2/src/helpers/localStorageHelper.ts
 +++ b/client_v2/src/helpers/localStorageHelper.ts
 @@ -17,6 +17,7 @@ export const LOCAL_STORAGE_KEYS = {
@@ -1252,7 +1109,7 @@ index a24de97e..16fd7994 100644
  
  export const LocalStorageHelper = {
 diff --git a/client_v2/src/stores/dashboard.ts b/client_v2/src/stores/dashboard.ts
-index 1a99d1da..bfaaa8a4 100644
+index 403947a..f3caa3b 100644
 --- a/client_v2/src/stores/dashboard.ts
 +++ b/client_v2/src/stores/dashboard.ts
 @@ -15,6 +15,8 @@ import {
@@ -1361,7 +1218,7 @@ index 1a99d1da..bfaaa8a4 100644
          stopUpdateStatus = checkStatus(handleRequestSuccess, handleRequestError);
      } catch {
 diff --git a/client_v2/src/stores/services.ts b/client_v2/src/stores/services.ts
-index a7990a04..b1ba63d2 100644
+index a7990a0..b1ba63d 100644
 --- a/client_v2/src/stores/services.ts
 +++ b/client_v2/src/stores/services.ts
 @@ -181,4 +181,43 @@ export const allowBlockedService = async (serviceId: string): Promise<boolean> =
@@ -1409,7 +1266,7 @@ index a7990a04..b1ba63d2 100644
 +
  export const servicesState = untrack(() => state);
 diff --git a/internal/dnsforward/stats.go b/internal/dnsforward/stats.go
-index a0b5a72d..cfc7f8eb 100644
+index a0b5a72..cfc7f8e 100644
 --- a/internal/dnsforward/stats.go
 +++ b/internal/dnsforward/stats.go
 @@ -2,6 +2,7 @@ package dnsforward
@@ -1524,7 +1381,7 @@ index a0b5a72d..cfc7f8eb 100644
  	s.stats.Update(e)
  }
 diff --git a/internal/dnsforward/stats_internal_test.go b/internal/dnsforward/stats_internal_test.go
-index 91f5aa85..a68933fb 100644
+index 91f5aa8..a68933f 100644
 --- a/internal/dnsforward/stats_internal_test.go
 +++ b/internal/dnsforward/stats_internal_test.go
 @@ -240,3 +240,115 @@ func TestServer_ProcessQueryLogsAndStats(t *testing.T) {
@@ -1644,7 +1501,7 @@ index 91f5aa85..a68933fb 100644
 +	}
 +}
 diff --git a/internal/filtering/blocked.go b/internal/filtering/blocked.go
-index 1df25455..738a5e01 100644
+index 1df2545..738a5e0 100644
 --- a/internal/filtering/blocked.go
 +++ b/internal/filtering/blocked.go
 @@ -7,6 +7,8 @@ import (
@@ -1787,10 +1644,10 @@ index 1df25455..738a5e01 100644
 +	return fmt.Sprintf("Filter #%d", id)
 +}
 diff --git a/internal/home/clients.go b/internal/home/clients.go
-index b6913c05..e66d1ca5 100644
+index 720c93e..bae7641 100644
 --- a/internal/home/clients.go
 +++ b/internal/home/clients.go
-@@ -439,6 +439,56 @@ func (clients *clientsContainer) shouldCountClient(ids []string) (y bool) {
+@@ -440,6 +440,56 @@ func (clients *clientsContainer) shouldCountClient(ids []string) (y bool) {
  	return true
  }
  
@@ -1848,7 +1705,7 @@ index b6913c05..e66d1ca5 100644
  var _ client.AddressUpdater = (*clientsContainer)(nil)
  
 diff --git a/internal/home/controlupdate.go b/internal/home/controlupdate.go
-index ef2a0037..5f0e6e49 100644
+index ef2a003..5f0e6e4 100644
 --- a/internal/home/controlupdate.go
 +++ b/internal/home/controlupdate.go
 @@ -58,6 +58,38 @@ func (web *webAPI) handleVersionJSON(w http.ResponseWriter, r *http.Request) {
@@ -2010,7 +1867,7 @@ index ef2a0037..5f0e6e49 100644
  
  	vr.CanAutoUpdate = aghalg.BoolToNullBool(canUpdate)
 diff --git a/internal/home/dns.go b/internal/home/dns.go
-index 08fb565c..8b281e9b 100644
+index 08fb565..8b281e9 100644
 --- a/internal/home/dns.go
 +++ b/internal/home/dns.go
 @@ -20,6 +20,7 @@ import (
@@ -2162,10 +2019,10 @@ index 08fb565c..8b281e9b 100644
  // proxy, none of the arguments are required, but params must be non-nil and
  // valid.  In other cases all the arguments also must not be nil.  It also must
 diff --git a/internal/home/home.go b/internal/home/home.go
-index 20ea7d1b..f898d6ad 100644
+index 2ee7fd4..252b5fd 100644
 --- a/internal/home/home.go
 +++ b/internal/home/home.go
-@@ -617,7 +617,11 @@ func isUpdateEnabled(
+@@ -626,7 +626,11 @@ func isUpdateEnabled(
  
  	switch version.Channel() {
  	case
@@ -2178,7 +2035,7 @@ index 20ea7d1b..f898d6ad 100644
  		version.ChannelCandidate:
  		if isCustomURL {
  			l.DebugContext(ctx, "updates are enabled because custom url is used")
-@@ -705,10 +709,20 @@ func newWeb(ctx context.Context, conf *webConfig) (web *webAPI, err error) {
+@@ -714,10 +718,20 @@ func newWeb(ctx context.Context, conf *webConfig) (web *webAPI, err error) {
  	}
  
  	disableUpdate := !isUpdateEnabled(ctx, conf.baseLogger, &conf.opts, conf.isCustomUpdURL)
@@ -2199,7 +2056,7 @@ index 20ea7d1b..f898d6ad 100644
  		logger:             logger,
  		baseLogger:         conf.baseLogger,
  		confModifier:       conf.configModifier,
-@@ -724,6 +738,7 @@ func newWeb(ctx context.Context, conf *webConfig) (web *webAPI, err error) {
+@@ -733,6 +747,7 @@ func newWeb(ctx context.Context, conf *webConfig) (web *webAPI, err error) {
  
  		workDir:  conf.workDir,
  		confPath: conf.confPath,
@@ -2208,18 +2065,18 @@ index 20ea7d1b..f898d6ad 100644
  		ReadTimeout:       readTimeout,
  		ReadHeaderTimeout: readHdrTimeout,
 diff --git a/internal/home/web.go b/internal/home/web.go
-index fb167a99..a3b2f160 100644
+index f68cf74..07a7df0 100644
 --- a/internal/home/web.go
 +++ b/internal/home/web.go
-@@ -20,6 +20,7 @@ import (
- 	"github.com/AdguardTeam/AdGuardHome/internal/aghnet"
+@@ -21,6 +21,7 @@ import (
  	"github.com/AdguardTeam/AdGuardHome/internal/aghtls"
+ 	"github.com/AdguardTeam/AdGuardHome/internal/configmgr"
  	"github.com/AdguardTeam/AdGuardHome/internal/updater"
 +	"github.com/AdguardTeam/AdGuardHome/internal/version"
  	"github.com/AdguardTeam/golibs/errors"
  	"github.com/AdguardTeam/golibs/logutil/slogutil"
  	"github.com/AdguardTeam/golibs/netutil"
-@@ -55,6 +56,9 @@ type webAPIConfig struct {
+@@ -56,6 +57,9 @@ type webAPIConfig struct {
  	// false, it must not be nil.
  	updater *updater.Updater
  
@@ -2229,7 +2086,7 @@ index fb167a99..a3b2f160 100644
  	// logger is a slog logger used in webAPI. It must not be nil.
  	logger *slog.Logger
  
-@@ -95,6 +99,9 @@ type webAPIConfig struct {
+@@ -96,6 +100,9 @@ type webAPIConfig struct {
  	// confPath is the configuration file path.
  	confPath string
  
@@ -2239,7 +2096,7 @@ index fb167a99..a3b2f160 100644
  	// pidFilePath is a path to a PID file.
  	pidFilePath string
  
-@@ -242,6 +249,10 @@ type webAPI struct {
+@@ -243,6 +250,10 @@ type webAPI struct {
  	// pidFilePath is used for cleanup.
  	pidFilePath string
  
@@ -2250,7 +2107,7 @@ index fb167a99..a3b2f160 100644
  	// startTime is the start time of the web API server in Unix milliseconds.
  	startTime time.Time
  }
-@@ -253,18 +264,36 @@ type webAPI struct {
+@@ -254,18 +265,36 @@ type webAPI struct {
  func newWebAPI(ctx context.Context, conf *webAPIConfig) (w *webAPI) {
  	conf.logger.InfoContext(ctx, "initializing")
  
@@ -2299,7 +2156,7 @@ index fb167a99..a3b2f160 100644
  
  	clientFS := http.FileServer(http.FS(conf.clientFS))
 diff --git a/internal/stats/http.go b/internal/stats/http.go
-index d8e95085..39c8632a 100644
+index d8e9508..39c8632 100644
 --- a/internal/stats/http.go
 +++ b/internal/stats/http.go
 @@ -233,6 +233,12 @@ func (s *StatsCtx) handleStatsReset(w http.ResponseWriter, r *http.Request) {
@@ -2316,7 +2173,7 @@ index d8e95085..39c8632a 100644
  	s.httpReg.Register(http.MethodGet, "/control/stats/config", s.handleGetStatsConfig)
  	s.httpReg.Register(http.MethodPut, "/control/stats/config/update", s.handlePutStatsConfig)
 diff --git a/internal/stats/stats.go b/internal/stats/stats.go
-index 14efb418..025847f3 100644
+index 14efb41..025847f 100644
 --- a/internal/stats/stats.go
 +++ b/internal/stats/stats.go
 @@ -77,6 +77,26 @@ type Config struct {
@@ -2465,7 +2322,7 @@ index 14efb418..025847f3 100644
  	return nil
  }
 diff --git a/internal/stats/unit.go b/internal/stats/unit.go
-index a8d7a3d6..3a8682a4 100644
+index a8d7a3d..3a8682a 100644
 --- a/internal/stats/unit.go
 +++ b/internal/stats/unit.go
 @@ -73,6 +73,30 @@ type Entry struct {
@@ -2665,10 +2522,10 @@ index a8d7a3d6..3a8682a4 100644
  		if s.IsCached || s.Error != nil {
  			continue
 diff --git a/openapi/openapi.yaml b/openapi/openapi.yaml
-index 6c477bfc..f8c726e3 100644
+index 6825eaa..0253e6d 100644
 --- a/openapi/openapi.yaml
 +++ b/openapi/openapi.yaml
-@@ -183,6 +183,12 @@
+@@ -190,6 +190,12 @@
        - 'global'
        'operationId': 'beginUpdate'
        'summary': 'Begin auto-upgrade procedure'
@@ -2681,7 +2538,7 @@ index 6c477bfc..f8c726e3 100644
        'responses':
          '200':
            'description': 'OK.'
-@@ -301,13 +307,443 @@
+@@ -308,13 +314,443 @@
            'type': 'integer'
        'responses':
          '200':
@@ -3128,7 +2985,7 @@ index 6c477bfc..f8c726e3 100644
    '/stats_reset':
      'post':
        'tags':
-@@ -1699,6 +2135,17 @@
+@@ -1712,6 +2148,17 @@
              'type': 'string'
            'type': 'array'
        'type': 'object'
@@ -3146,7 +3003,7 @@ index 6c477bfc..f8c726e3 100644
      'GetVersionRequest':
        'type': 'object'
        'description': '/version.json request data'
-@@ -1708,6 +2155,50 @@
+@@ -1721,6 +2168,50 @@
              If false, server will check for a new version data only once in
              several hours.
            'type': 'boolean'
@@ -3197,7 +3054,7 @@ index 6c477bfc..f8c726e3 100644
      'VersionInfo':
        'type': 'object'
        'description': >
-@@ -1731,6 +2222,8 @@
+@@ -1744,6 +2235,8 @@
              https://github.com/AdguardTeam/AdGuardHome/releases/tag/v0.9
          'can_autoupdate':
            'type': 'boolean'
@@ -3206,7 +3063,7 @@ index 6c477bfc..f8c726e3 100644
      'Stats':
        'type': 'object'
        'description': 'Server statistics data'
-@@ -1844,6 +2337,455 @@
+@@ -1857,6 +2350,455 @@
              statistics.
      'PutStatsConfigUpdateRequest':
        '$ref': '#/components/schemas/GetStatsConfigResponse'
