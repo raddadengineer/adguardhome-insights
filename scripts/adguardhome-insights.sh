@@ -1125,6 +1125,10 @@ if [ "$subcmd" = 'check-update' ] || [ "$subcmd" = 'update' ]; then
 		source_kind='upstream-build'
 		source_value="${opt_source_dir:-$ver_repo}"
 	else
+		if [ "$up_avail" -eq '1' ] && [ "$ins_avail" -eq '0' ] && [ "$ins_includes_up" -eq '0' ] && [ "$state_overridden" -eq '0' ] && [ "$opt_force" -eq '0' ] && [ "$opt_update_stock" -eq '0' ] && [ "$opt_allow_stock_only" -eq '0' ] && [ -z "$opt_source_dir" ]; then
+			log "Insights is already on latest (${cur_ins:-unknown} on ${cur_upstr:-unknown}), while upstream AdGuard Home ${latest_upstr} does not have a prebuilt Insights release yet; wait for Insights on ${latest_upstr}, pass --build-from-upstream (requires git/go/npm), or pass --update-stock --allow-stock-only"
+			exit 0
+		fi
 		if [ "$up_avail" -eq '1' ] && [ "$ins_includes_up" -eq '0' ] && [ "$opt_update_stock" -eq '1' ] && [ -z "$opt_source_dir" ] && [ "$opt_allow_stock_only" -eq '0' ]; then
 			die "upstream ${latest_upstr} is newer than latest Insights (${latest_ins} on ${latest_ins_upstr}); pass --build-from-upstream (requires git/go/npm), --allow-stock-only, or --source-dir <path>"
 		fi
@@ -1305,6 +1309,7 @@ if [ -z "$tmp_root" ]; then
 	tmp_root="$(mktemp -d "${TMPDIR:-/tmp}/agh-insights-install.XXXXXX")"
 fi
 candidate_bin="${tmp_root}/AdGuardHome"
+candidate_helper=''
 
 prepare_bundle_archive() {
 	archive_path="$1"
@@ -1328,6 +1333,11 @@ prepare_bundle_archive() {
 	tar -C "$extract_dir" -xzf "$archive_path"
 	[ -f "${extract_dir}/AdGuardHome" ] || die "archive ${archive_path} missing AdGuardHome binary"
 	cp "${extract_dir}/AdGuardHome" "$candidate_bin"
+	if [ -f "${extract_dir}/${SCRIPT_NAME}" ]; then
+		candidate_helper="${tmp_root}/${SCRIPT_NAME}"
+		cp "${extract_dir}/${SCRIPT_NAME}" "$candidate_helper"
+		chmod 0755 "$candidate_helper"
+	fi
 }
 
 case "$source_kind" in
@@ -1504,10 +1514,14 @@ if [ "$opt_pin_updates" -eq '1' ]; then
 	fi
 fi
 
+helper_src="$0"
+if [ -n "$candidate_helper" ] && [ -f "$candidate_helper" ]; then
+	helper_src="$candidate_helper"
+fi
 self_copy="${install_dir}/${SCRIPT_NAME}"
-if [ ! -f "$self_copy" ] || ! cmp -s "$0" "$self_copy"; then
+if [ ! -f "$self_copy" ] || ! cmp -s "$helper_src" "$self_copy"; then
 	self_tmp="${self_copy}.tmp"
-	cp "$0" "$self_tmp"
+	cp "$helper_src" "$self_tmp"
 	chmod 0755 "$self_tmp"
 	mv -f "$self_tmp" "$self_copy"
 fi

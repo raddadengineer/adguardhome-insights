@@ -22,11 +22,17 @@ on:
         description: Release tag label triggered by upstream sync workflow
         required: true
         type: string
+      is_release_call:
+        description: True when called from sync-upstream to publish a GitHub Release
+        required: false
+        default: true
+        type: boolean
 
-permissions: read-all
+permissions:
+  contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -41,7 +47,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_call' && inputs.tag || '' }}
+          ref: ${{ inputs.is_release_call == true && inputs.tag || '' }}
           persist-credentials: false
 
       - name: Prepare upstream AdGuardHome source with Insights overlay
@@ -80,7 +86,7 @@ jobs:
 
   release:
     name: Build Multi-Arch Bundles & Publish Images
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call'
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || inputs.is_release_call == true
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -92,7 +98,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_call' && inputs.tag || '' }}
+          ref: ${{ inputs.is_release_call == true && inputs.tag || '' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -116,7 +122,7 @@ jobs:
       - name: Derive release metadata
         id: meta
         run: |
-          if [ "${GITHUB_EVENT_NAME:-}" = "workflow_call" ] || [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ]; then
+          if [ "${{ inputs.is_release_call }}" = "true" ] || [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ]; then
             rel_tag="${{ inputs.tag }}"
             if [ -z "$rel_tag" ]; then
               rel_tag="v0.1.0-dev"
@@ -154,7 +160,7 @@ jobs:
             --out-dir dist/insights
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_call'
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.is_release_call == true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}

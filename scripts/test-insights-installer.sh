@@ -241,6 +241,27 @@ rc=0
 "${install_dir}/AdGuardHome" --version | grep -qi 'insights'
 "${install_dir}/AdGuardHome.stock.bak" --version | grep -q 'v9.0.0'
 
+echo '8b) testing update skips redundant reinstall when only upstream is ahead of prebuilt Insights...'
+cur_full_ver="$("${install_dir}/AdGuardHome" --version | head -n 1)"
+cur_up_only="$(printf '%s' "$cur_full_ver" | sed -n 's/.*\(v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)+insights.*/\1/p')"
+cur_ins_only="v$(printf '%s' "$cur_full_ver" | sed -n 's/.*+insights\.\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
+cat > "${mock_remote}/insights-same.json" <<EOF
+{
+  "version": "${cur_up_only}+insights.${cur_ins_only#v}.abc1234",
+  "insights_version": "${cur_ins_only}",
+  "upstream_version": "${cur_up_only}",
+  "announcement_url": "https://example.test/ins/${cur_ins_only}",
+  "download_${host_os}_${host_arch}": "file://${bundle_path}",
+  "sha256_${host_os}_${host_arch}": "${host_bundle_sha}"
+}
+EOF
+ahead_out="$("$cli_bin" update \
+	--dir "$install_dir" \
+	--upstream-version-url "file://${mock_remote}/upstream-version.json" \
+	--insights-version-url "file://${mock_remote}/insights-same.json" \
+	--no-service)"
+printf '%s\n' "$ahead_out" | grep -q 'already on latest'
+
 echo '9) testing stock downgrade protection on reinstall...'
 write_mock_stock 'v99.0.0'
 if "$cli_bin" reinstall --dir "$install_dir" --bundle "$bundle_path" --no-service >/dev/null 2>&1; then
